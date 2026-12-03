@@ -34,7 +34,10 @@ for _, name in ipairs({"dist", "personal-build"}) do
                           "Install NSIS 3 and add makensis to PATH")
       local args = {"-NoProfile", "-File", "tools/wanxiang/Prepare.ps1"}
       if option.get("offline") then table.insert(args, "-Offline") end
-      local shared = os.iorunv("pwsh", args):trim()
+      if not data then table.insert(args, "-BuildIndex") end
+      local output, diagnostics = os.iorunv("pwsh", args)
+      if diagnostics and #diagnostics:trim() > 0 then print(diagnostics:trim()) end
+      local shared = output:trim()
       local data_version = io.readfile(path.join(shared, "resource-version.txt")):trim()
       local archives = path.absolute("output/archives")
       os.mkdir(archives)
@@ -51,3 +54,10 @@ for _, name in ipairs({"dist", "personal-build"}) do
     end)
   task_end()
 end
+
+target("WanxiangPrebuild")
+  set_kind("binary")
+  set_default(false)
+  add_rules("settings.rime_header")
+  add_files("$(projectdir)/tools/wanxiang/Prebuild.cpp")
+target_end()

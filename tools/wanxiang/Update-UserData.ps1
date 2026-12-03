@@ -18,12 +18,9 @@ foreach ($path in $Files) {
 }
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($UserDir)
 $wanxiang = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../build/wanxiang'))
-foreach ($relative in 'cache', 'v18.2.1') {
-    $public = Join-Path $wanxiang $relative
-    if ($destination.Equals($public, [StringComparison]::OrdinalIgnoreCase) -or
-        $destination.StartsWith("$public\", [StringComparison]::OrdinalIgnoreCase)) {
-        throw "Personal files must stay outside the shared resource and cache directories: $destination"
-    }
+if ($destination.StartsWith("$wanxiang\", [StringComparison]::OrdinalIgnoreCase) -and
+    $destination.Substring($wanxiang.Length + 1) -match '^(?:cache|v\d+\.\d+\.\d+(?:-r\d+)?)(?:[\\/]|$)') {
+    throw "Personal files must stay outside the shared resource and cache directories: $destination"
 }
 $existing = @{}
 foreach ($name in $incoming.Keys) {

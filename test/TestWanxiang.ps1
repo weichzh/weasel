@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $repo = $testRepo
 $probe = Build-TestProbe $Platform 'WanxiangProbe'
 $rime = Get-TestRime $Platform
-$shared = & "$repo/tools/wanxiang/Prepare.ps1" -Offline
+$shared = & "$repo/tools/wanxiang/Prepare.ps1" -Offline -BuildIndex
 $run = (New-Item -ItemType Directory "$repo/build/wanxiang/verify-$([guid]::NewGuid().ToString('N'))").FullName
 $user = "$run/user"
 $installed = "$run\install"
@@ -124,4 +124,5 @@ foreach ($file in Get-ChildItem $patch -File) {
         throw "Modified personal file: $($file.Name)"
     }
 }
+& "$PSScriptRoot/TestWanxiangPrebuilt.ps1" -Shared "$installed/data" -Run $run -Probe $probe -Dll $rime
 Write-Host 'Passed: offline NSIS data install, isolated engine deployment and redeployment.'

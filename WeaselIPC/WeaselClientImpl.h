@@ -14,8 +14,9 @@ class ClientImpl {
   void ShutdownServer();
   void StartSession();
   void EndSession();
-  void StartMaintenance();
-  void EndMaintenance();
+  bool StartMaintenance();
+  bool RefreshAppearance();
+  bool EndMaintenance();
   bool Echo();
   bool ProcessKeyEvent(KeyEvent const& keyEvent);
   bool CommitComposition();
@@ -32,6 +33,7 @@ class ClientImpl {
  protected:
   void _InitializeClientInfo();
   bool _WriteClientInfo();
+  bool _Maintenance(WEASEL_IPC_COMMAND command);
 
   LRESULT _SendMessage(WEASEL_IPC_COMMAND Msg, DWORD wParam, DWORD lParam);
 

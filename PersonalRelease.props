@@ -1,9 +1,9 @@
 <Project>
   <PropertyGroup>
-    <PersonalVersion>0.1.0</PersonalVersion>
+    <PersonalVersion>0.2.0</PersonalVersion>
     <WeaselBaseRevision>78ca35b</WeaselBaseRevision>
     <LibrimeVersion>1.18.0</LibrimeVersion>
     <WanxiangBaseVersion>18.2.1</WanxiangBaseVersion>
-    <WanxiangPackageRevision>0</WanxiangPackageRevision>
+    <WanxiangPackageRevision>1</WanxiangPackageRevision>
   </PropertyGroup>
 </Project>

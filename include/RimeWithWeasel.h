@@ -41,7 +41,7 @@ void LoadWeaselUIStyle(RimeConfig* config,
 
 class RimeWithWeaselHandler : public weasel::RequestHandler {
  public:
-  RimeWithWeaselHandler(weasel::UI* ui);
+  explicit RimeWithWeaselHandler(weasel::UI* ui, RimeTraits* traits = nullptr);
   virtual ~RimeWithWeaselHandler();
   virtual void Initialize();
   virtual void Finalize();
@@ -69,11 +69,13 @@ class RimeWithWeaselHandler : public weasel::RequestHandler {
   virtual void SetOption(WeaselSessionId ipc_id,
                          const std::string& opt,
                          bool val);
+  bool RefreshAppearance() override;
   virtual void UpdateColorTheme(BOOL darkMode);
 
   void OnUpdateUI(std::function<void()> const& cb);
 
  private:
+  bool _RefreshAppearance(BOOL darkMode);
   void _Setup();
   bool _IsDeployerRunning();
   void _UpdateUI(WeaselSessionId ipc_id);

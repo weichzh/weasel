@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <string>
 
-#include "rime_api.h"
+#include <WeaselPrebuilt.h>
 
 static void Require(bool ok, const char* message) {
   if (!ok)
@@ -67,6 +67,7 @@ int main(int argc, char** argv) {
     traits.distribution_version = "1";
     api->setup(&traits);
     api->deployer_initialize(nullptr);
+    weasel::SeedWanxiangPrebuilt(api, argv[2], argv[3], argv[4]);
     Require(api->deploy(), "deployment failed");
     Require(api->deploy_config_file("weasel.yaml", "config_version"),
             "weasel.yaml deployment failed");
@@ -74,6 +75,22 @@ int main(int argc, char** argv) {
     const auto session = api->create_session();
     Require(session && api->select_schema(session, "wanxiang"),
             "cannot select Wanxiang");
+
+    if (mode == "builtin" || mode == "custom-algebra" || mode == "custom-dict") {
+      const bool custom = mode == "custom-algebra";
+      const bool dictionary = mode == "custom-dict";
+      Require(api->simulate_key_sequence(session, dictionary ? "zzwx" :
+                                         custom ? "qqqqhao" : "a"),
+              "cannot type layout test");
+      auto first = Candidate(api, session, 0, 0);
+      Require(!custom || first == u8"你好", "custom algebra was not used");
+      Require(!dictionary || first == u8"隔离验收短语", "stale bundled dictionary");
+      Require(api->process_key(session, ' ', 0), "cannot commit layout test");
+      CommitIs(api, session, first, "layout");
+      api->destroy_session(session);
+      api->finalize();
+      return 0;
+    }
 
     if (mode == "switch") {
       Require(api->simulate_key_sequence(session, "shi"), "full pinyin failed");

@@ -27,6 +27,23 @@ Rename-Item -LiteralPath "$app/data/unavailable.gram" -NewName $modelName
 Run-Update @('/S') 0
 if ((Test-Path "$app/data/custom-note.txt") -or
     (Get-Content "$app/data.previous-1/custom-note.txt") -ne $previous) { throw 'Previous data not preserved.' }
+# A prepared tree with extra old variants behaves differently from the installer.
+function Get-IndexInventory([string]$Data) {
+    $index = Join-Path $Data 'wanxiang-prebuilt-v1'
+    if (Test-Path -LiteralPath $index) {
+        Get-ChildItem -LiteralPath $index -Recurse -File |
+            ForEach-Object { $_.FullName.Substring($index.Length + 1) }
+    }
+}
+if (Compare-Object @(Get-IndexInventory $shared) @(Get-IndexInventory "$app/data")) {
+    throw 'Installed index inventory differs from prepared shared data.'
+}
+foreach ($file in Get-ChildItem -LiteralPath $shared -Filter '*.yaml' -File) {
+    $installed = Get-Item -LiteralPath (Join-Path "$app/data" $file.Name)
+    if ($installed.LastWriteTimeUtc.Ticks % 10000000 -ne 5000000) {
+        throw "NSIS lost the stable subsecond timestamp for $($file.Name)"
+    }
+}
 & "$app/WeaselDeployer.exe" /deploy-to "$app/data" "$run/user"
 if ($LASTEXITCODE -or !(Test-Path "$run/user/build/wanxiang.schema.yaml")) { throw 'Updated data cannot deploy.' }
 Set-Content "$run/user/weasel.custom.yaml" "patch: {} # retain on rollback"

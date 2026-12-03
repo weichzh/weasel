@@ -156,14 +156,29 @@ void ClientImpl::EndSession() {
   session_id = 0;
 }
 
-void ClientImpl::StartMaintenance() {
-  _SendMessage(WEASEL_IPC_START_MAINTENANCE, 0, 0);
-  session_id = 0;
+bool ClientImpl::_Maintenance(WEASEL_IPC_COMMAND command) {
+  // Existing servers acknowledge successful maintenance with a zero reply.
+  // Distinguish that reply from an interrupted pipe transaction.
+  try {
+    PipeMessage request{command, 0, 0};
+    channel.Transact(request);
+    session_id = 0;
+    return true;
+  } catch (DWORD) {
+    return false;
+  }
 }
 
-void ClientImpl::EndMaintenance() {
-  _SendMessage(WEASEL_IPC_END_MAINTENANCE, 0, 0);
-  session_id = 0;
+bool ClientImpl::StartMaintenance() {
+  return _Maintenance(WEASEL_IPC_START_MAINTENANCE);
+}
+
+bool ClientImpl::RefreshAppearance() {
+  return _SendMessage(WEASEL_IPC_REFRESH_APPEARANCE, 0, 0) == 1;
+}
+
+bool ClientImpl::EndMaintenance() {
+  return _Maintenance(WEASEL_IPC_END_MAINTENANCE);
 }
 
 bool ClientImpl::Echo() {
@@ -264,12 +279,16 @@ void Client::EndSession() {
   m_pImpl->EndSession();
 }
 
-void Client::StartMaintenance() {
-  m_pImpl->StartMaintenance();
+bool Client::StartMaintenance() {
+  return m_pImpl->StartMaintenance();
 }
 
-void Client::EndMaintenance() {
-  m_pImpl->EndMaintenance();
+bool Client::RefreshAppearance() {
+  return m_pImpl->RefreshAppearance();
+}
+
+bool Client::EndMaintenance() {
+  return m_pImpl->EndMaintenance();
 }
 
 void Client::TrayCommand(UINT menuId) {

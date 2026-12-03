@@ -6,7 +6,9 @@ if is_plat("windows") and (is_arch("x86") or is_arch("x64")) then
     add_rules("settings.rime_header")
     add_defines("NOMINMAX", "YAML_DECLARE_STATIC")
     add_includedirs("$(projectdir)/WeaselSettings", "$(projectdir)/WeaselSettings/vendor/libyaml/include")
-    add_files("$(projectdir)/test/WeaselSettingsProbe.cpp",
+    add_deps("WeaselUI")
+    add_syslinks("d2d1", "dwrite", "d3d11", "dxgi", "dcomp", "shcore", "imm32")
+    add_files("$(projectdir)/WeaselSettings/Trial.cpp", "$(projectdir)/test/WeaselSettingsProbe.cpp",
               "$(projectdir)/WeaselSettings/RimeOptions.cpp", "$(projectdir)/WeaselSettings/Skins.cpp",
               "$(projectdir)/WeaselSettings/Settings.cpp", "$(projectdir)/WeaselSettings/Yaml.cpp")
     add_files("$(projectdir)/WeaselSettings/vendor/libyaml/src/api.c", {
@@ -16,6 +18,15 @@ if is_plat("windows") and (is_arch("x86") or is_arch("x64")) then
     add_files("$(projectdir)/WeaselSettings/vendor/libyaml/src/reader.c",
               "$(projectdir)/WeaselSettings/vendor/libyaml/src/parser.c",
               "$(projectdir)/WeaselSettings/vendor/libyaml/src/scanner.c")
+  target_end()
+
+  target("AppearanceRefreshProbe")
+    set_kind("binary")
+    set_default(false)
+    add_rules("personal.deps", {rime = true})
+    add_deps("RimeWithWeasel", "WeaselUI", "WeaselIPC")
+    add_links("imm32", "d2d1", "dwrite", "Shcore")
+    add_files("$(projectdir)/test/AppearanceRefreshProbe.cpp")
   target_end()
 
   target("WanxiangProbe")

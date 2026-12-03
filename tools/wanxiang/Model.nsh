@@ -6,6 +6,18 @@ ${StrRep}
 ${StrStr}
 !define WANXIANG_MODEL "wanxiang-lts-zh-hans.gram"
 
+!macro SetWanxiangFileTime file low high
+  Push $0
+  Push $1
+  System::Call 'kernel32::CreateFileW(w "$OUTDIR\${file}", i 0x100, i 7, p 0, i 3, i 0, p 0) p .r0'
+  System::Call '*(&i4 ${low}, &i4 ${high}) p .r1'
+  System::Call 'kernel32::SetFileTime(p r0, p 0, p 0, p r1)'
+  System::Free $1
+  System::Call 'kernel32::CloseHandle(p r0)'
+  Pop $1
+  Pop $0
+!macroend
+
 !macro CheckWanxiangModelAt source
   Push $R8
   Push $R9

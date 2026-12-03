@@ -399,7 +399,7 @@ class Window {
                       -70, kMinWidth - 410, 52, true);
     Button(L"更改明细", Changes, -1, -358, -56, 97);
     cancel_ = Button(L"关闭", IDCANCEL, -1, -247, -56, 80);
-    apply_ = Button(L"应用并部署", IDOK, -1, -153, -56, 125, BS_DEFPUSHBUTTON);
+    apply_ = Button(L"应用", IDOK, -1, -153, -56, 125, BS_DEFPUSHBUTTON);
     busy_ = true;
     SyncControls();
     busy_ = false;
@@ -601,7 +601,7 @@ class Window {
       original = std::move(word);
       EndWordEdit();
       if (changed)
-        Status(L"已存入草稿，点击「应用并部署」后生效。");
+        Status(L"已存入草稿，点击「应用」后生效。");
     } else {
       Readings().Resolve(word);
       MergeWord(draft_.words, std::move(word));
@@ -974,11 +974,11 @@ class Window {
                              (!WanxiangChanged() || draft_.layout >= 0) &&
                              (Dirty() || NeedsSetup() || failed_));
     SetWindowTextW(cancel_, Dirty() || editing_ || busy_ ? L"取消" : L"关闭");
-    SetWindowTextW(apply_, failed_ ? L"重试部署" : L"应用并部署");
+    SetWindowTextW(apply_, failed_ ? L"重试" : L"应用");
     EnableWindow(GetDlgItem(hwnd_, Changes),
                  !busy_ && (Dirty() || NeedsSetup()));
     if (busy_)
-      Status(L"正在编译输入方案和外观，请稍候…");
+      Status(L"正在应用设置…");
     else if (editing_)
       Status(L"正在编辑词条。存入草稿或取消编辑后可应用。");
     else if (invalidAppearance_)
@@ -1080,7 +1080,7 @@ class Window {
             result->deployed = Load(workspace);
           } catch (const std::exception& error) {
             result->error =
-                L"部署已完成，但无法重新读取设置：" + ErrorText(error);
+                L"设置已应用，但无法重新读取：" + ErrorText(error);
           }
         }
         if (PostMessageW(hwnd, kDeployed, 0,

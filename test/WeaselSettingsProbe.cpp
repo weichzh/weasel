@@ -1,10 +1,12 @@
 #include <windows.h>
 
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 
 #include "Settings.h"
+#include "Trial.h"
 #include "PatchYaml.h"
 #include "rime_api.h"
 #include <WeaselRimeStyle.h>
@@ -92,6 +94,24 @@ void ApplyOrThrow(const Workspace& w,
 
 int wmain(int argc, wchar_t** argv) {
   try {
+    if (argc == 5 && std::wstring_view(argv[4]) == L"/trial") {
+      Workspace w{argv[1], argv[2], argv[3], true};
+      Trial trial;
+      Check(trial.Available(w), "missing trial indices");
+      HWND output = CreateWindowW(L"EDIT", L"", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                  nullptr, nullptr, nullptr);
+      Check(output != nullptr, "missing output control");
+      trial.Open(w, output, nullptr, output);
+      for (char key : std::string("nihc "))
+        Check(trial.Key(key), "trial input failed");
+      wchar_t commit[16]{};
+      GetWindowTextW(output, commit, 16);
+      Check(std::wstring_view(commit) == L"你好", "wrong trial candidate");
+      trial.Close();
+      DestroyWindow(output);
+      std::cout << "Passed: trial typed with deployed Wanxiang indices\n";
+      return 0;
+    }
     if (argc == 5 && std::wstring_view(argv[4]) == L"/generic") {
       Workspace w{argv[1], argv[2], argv[3], true};
       CheckWorkspace(w);
@@ -110,10 +130,25 @@ int wmain(int argc, wchar_t** argv) {
                 !fs::exists(w.user / "wanxiang.custom.yaml") &&
                 Load(w).draft == draft,
             "appearance touched scheme settings");
+      for (const auto& file : fs::directory_iterator(w.user / "build"))
+        Check(file.path().filename() == "weasel.yaml",
+              "appearance-only apply built scheme data");
       const Yaml compiled(Read(w.user / "build" / "weasel.yaml"));
       Check(Scalar(compiled.Root().Path("style/font_point")) ==
                 std::to_string(draft.appearance.points),
             "appearance not deployed");
+      const auto again = Load(w);
+      ++draft.appearance.points;
+      const auto start = std::chrono::steady_clock::now();
+      ApplyOrThrow(w, again, draft);
+      std::cout << "Consecutive appearance apply: "
+                << std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::chrono::steady_clock::now() - start).count()
+                << " ms\n";
+      const Yaml refreshed(Read(w.user / "build" / "weasel.yaml"));
+      Check(Scalar(refreshed.Root().Path("style/font_point")) ==
+                std::to_string(draft.appearance.points),
+            "consecutive appearance edit did not take effect");
       std::cout << "Passed: appearance-only deployment without Wanxiang\n";
       const auto before = Load(w);
       draft = before.draft;

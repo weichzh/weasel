@@ -31,7 +31,11 @@ bool PipeChannelBase::_Ensure() {
       *phandle = _Connect(pname.c_str());
       return !_Invalid(*phandle);
     }
+  } catch (DWORD error) {
+    SetLastError(error);
+    return false;
   } catch (...) {
+    SetLastError(ERROR_GEN_FAILURE);
     return false;
   }
 

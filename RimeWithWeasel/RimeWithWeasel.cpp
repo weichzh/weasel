@@ -25,7 +25,7 @@ int expand_ibus_modifier(int m) {
   return (m & 0xff) | ((m & 0xff00) << 16);
 }
 
-RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
+RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui, RimeTraits* traits)
     : m_ui(ui),
       m_active_session(0),
       m_disabled(true),
@@ -47,7 +47,11 @@ RimeWithWeaselHandler::RimeWithWeaselHandler(UI* ui)
   }
   m_pid = (m_pid << (31 - msbit));
   LOG(INFO) << "setting up Rime traits";
-  _Setup();
+  if (traits)
+    rime_api->setup(traits);
+  else
+    _Setup();
+  rime_api->set_notification_handler(&RimeWithWeaselHandler::OnNotify, this);
   LOG(INFO) << "RimeWithWeaselHandler constructed";
 }
 
@@ -95,7 +99,6 @@ void RimeWithWeaselHandler::_Setup() {
   std::string log_dir = WeaselLogPath().u8string();
   weasel_traits.log_dir = log_dir.c_str();
   rime_api->setup(&weasel_traits);
-  rime_api->set_notification_handler(&RimeWithWeaselHandler::OnNotify, this);
 }
 
 void RimeWithWeaselHandler::Initialize() {
@@ -223,19 +226,28 @@ DWORD RimeWithWeaselHandler::RemoveSession(WeaselSessionId ipc_id) {
 }
 
 void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
-  RimeConfig config = {NULL};
-  if (rime_api->config_open("weasel", &config)) {
-    if (m_ui) {
-      m_current_dark_mode = darkMode;
-      char scheme[256]{};
-      if (m_current_dark_mode)
-        rime_api->config_get_string(&config, "style/color_scheme_dark", scheme,
-                                    sizeof(scheme));
-      LoadWeaselUIStyle(&config, m_ui->style(), true, scheme);
-      m_base_style = m_ui->style();
-    }
-    rime_api->config_close(&config);
-  }
+  _RefreshAppearance(darkMode);
+}
+
+bool RimeWithWeaselHandler::RefreshAppearance() {
+  return _RefreshAppearance(IsUserDarkMode());
+}
+
+bool RimeWithWeaselHandler::_RefreshAppearance(BOOL darkMode) {
+  if (m_disabled || !m_ui)
+    return false;
+  RimeConfig config{};
+  if (!rime_api->config_open("weasel", &config))
+    return false;
+  m_current_dark_mode = darkMode;
+  char scheme[256]{};
+  if (darkMode)
+    rime_api->config_get_string(&config, "style/color_scheme_dark", scheme,
+                                sizeof(scheme));
+  m_base_style = UIStyle{};
+  LoadWeaselUIStyle(&config, m_base_style, true, scheme);
+  _UpdateShowNotifications(&config, true);
+  rime_api->config_close(&config);
 
   for (auto& pair : m_session_status_map) {
     RIME_STRUCT(RimeStatus, status);
@@ -248,7 +260,10 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
       rime_api->free_status(&status);
     }
   }
-  m_ui->style() = get_session_status(m_active_session).style;
+  m_ui->style() = m_active_session ? get_session_status(m_active_session).style
+                                   : m_base_style;
+  m_ui->Refresh();
+  return true;
 }
 
 BOOL RimeWithWeaselHandler::ProcessKeyEvent(KeyEvent keyEvent,

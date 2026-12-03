@@ -22,7 +22,7 @@ $shared = & .\tools\wanxiang\Prepare.ps1 -Offline
 
 上游的 LTS 同名文件会替换，准备脚本按资产 ID 下载。如果旧资产已经下架，用交付时留存的同版 `.gram` 填入 `build/wanxiang/cache`，再运行准备脚本，不要用内容不同的新模型冒充旧版本。
 
-资源编号来自 [PersonalRelease.props](../../PersonalRelease.props)。`version.txt` 保留万象上游版本，`resource-version.txt` 记录实际装入的资源包。两者一开始都是 `18.2.1`；若沿用这版 Base 而更换模型，资源包可升为 `18.2.1-r1`，不需要改程序版本。
+资源编号来自 [PersonalRelease.props](../../PersonalRelease.props)。`version.txt` 保留万象上游版本，`resource-version.txt` 记录实际装入的资源包。当前程序为 `0.2.0`，上游 Base 为 `18.2.1`，资源包 `18.2.1-r1` 增加了 librime 1.18.0 的预编译索引。完整 `xmake dist` 使用已准备好的 x64 SDK 与 C++ 工具链生成缺少的索引，保存到 `build/wanxiang/cache/base-18.2.1-r1-rime-1.18.0.7z`。单独运行 `Prepare.ps1` 或 `xmake dist --data-only` 都不会编译程序：缓存存在时解压索引，缺失时输出 source-only 提示，只打包原生源数据，由输入法部署时编译。可随离线构建输入一起留存此缓存，无需将它提交到 Git。
 
 ## 更新个人文件
 

@@ -379,11 +379,12 @@ class PendingChanges {
   std::map<fs::path, std::optional<std::string>> sources_;
 };
 
-void WriteAtomic(const fs::path& path, const std::string& text) {
+void WriteAtomic(const fs::path& path, const std::string& text,
+                 bool invalidateCachedConfig) {
   // librime stores input mtimes in whole seconds. A second edit within the
   // same tick would otherwise leave a valid-looking but stale build cache.
   using namespace std::chrono;
-  if (fs::is_regular_file(path)) {
+  if (invalidateCachedConfig && fs::is_regular_file(path)) {
     const auto now = fs::file_time_type::clock::now();
     const auto tick = floor<seconds>(fs::last_write_time(path));
     if (tick == floor<seconds>(now))
@@ -412,13 +413,14 @@ std::wstring QuoteArgument(const fs::path& path) {
   return L"\"" + value + L"\"";
 }
 
-DWORD Deploy(const Workspace& w) {
+DWORD Deploy(const Workspace& w, bool appearanceOnly) {
   std::wstring command = QuoteArgument(w.deployer);
-  if (w.isolated)
-    command += L" /deploy-to " + QuoteArgument(w.shared) + L" " +
-               QuoteArgument(w.user);
-  else
-    command += L" /deploy";
+  if (w.isolated) {
+    command += appearanceOnly ? L" /appearance-to " : L" /deploy-to ";
+    command += QuoteArgument(w.shared) + L" " + QuoteArgument(w.user);
+  } else {
+    command += appearanceOnly ? L" /appearance" : L" /deploy";
+  }
   STARTUPINFOW startup{sizeof(startup)};
   PROCESS_INFORMATION process{};
   if (!CreateProcessW(w.deployer.c_str(), command.data(), nullptr, nullptr,
@@ -443,9 +445,11 @@ std::wstring DeployError(DWORD code) {
     case 3:
       return L"输入方案编译失败。请检查部署日志和方案配置，再应用。";
     case 4:
-      return L"外观配置编译失败。请检查部署日志和 weasel.custom.yaml，再应用。";
+      return L"未能应用外观配置。请检查部署日志和 weasel.custom.yaml，再应用。";
     case 5:
-      return L"方案已编译，但服务未能重新连接。请恢复输入法服务后再应用。";
+      return L"未能确认输入法服务状态。请检查服务是否正常运行，再应用。";
+    case 6:
+      return L"新外观已发布，但运行中的服务未确认刷新。请检查服务版本后再应用。";
     default:
       return L"部署器异常退出（" + std::to_wstring(code) + L"）。";
   }
@@ -453,18 +457,22 @@ std::wstring DeployError(DWORD code) {
 
 std::wstring SaveAndDeploy(const Workspace& w,
                            const std::vector<Change>& changes,
+                           bool appearanceOnly,
                            const std::function<void()>& verify) {
   size_t written = 0;
+  bool appearancePublished = false;
   std::wstring failure;
   try {
     fs::create_directories(w.user);
     for (const auto& change : changes) {
       if (Read(change.path) != change.before)
         throw std::runtime_error("配置在应用期间被其他程序修改，请重试。");
-      WriteAtomic(change.path, change.after);
+      // Appearance always compiles into an empty staging directory.
+      WriteAtomic(change.path, change.after, !appearanceOnly);
       ++written;
     }
-    const auto code = Deploy(w);
+    const auto code = Deploy(w, appearanceOnly);
+    appearancePublished = appearanceOnly && (code == 0 || code == 6);
     if (code == 0) {
       try {
         verify();
@@ -476,9 +484,8 @@ std::wstring SaveAndDeploy(const Workspace& w,
       }
     } else {
       failure = DeployError(code);
-      if (code >= 3 && code <= 5)
-        failure +=
-            L"\n源设置将还原；编译缓存可能已部分更新，请修复原因后重试。";
+      if (code >= 3 && code <= 6)
+        failure += L"\n本次源设置将还原。";
     }
   } catch (const std::exception& error) {
     failure = ErrorText(error);
@@ -489,7 +496,7 @@ std::wstring SaveAndDeploy(const Workspace& w,
       if (Read(change.path) != std::optional(change.after))
         throw std::runtime_error("concurrent edit");
       if (change.before)
-        WriteAtomic(change.path, *change.before);
+        WriteAtomic(change.path, *change.before, !appearanceOnly || appearancePublished);
       else if (!DeleteFileW(change.path.c_str()))
         throw std::runtime_error("rollback delete failed");
     } catch (...) {
@@ -1035,7 +1042,9 @@ std::wstring Apply(const Workspace& w,
         style.SetPatch(key, Quote(value));
       pending.Stage(w.user / "weasel.custom.yaml", style.Text());
     }
-    return SaveAndDeploy(w, pending.changes, [&] {
+    const bool appearanceOnly = !stylePatch.empty() && !configureWanxiang &&
+                                draft.rime == original.draft.rime;
+    return SaveAndDeploy(w, pending.changes, appearanceOnly, [&] {
       VerifyRimeOptions(w, original.draft.rime, draft.rime);
       const auto compiled = w.user / "build";
       if (configureWanxiang) {

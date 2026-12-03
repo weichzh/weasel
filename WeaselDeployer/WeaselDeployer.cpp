@@ -23,6 +23,8 @@ static int ShowHelp() {
     std::wstring help(msg);
     help.append(
         L"\n\n/deploy-to <shared-dir> <user-dir> - Deploy a detached profile\n"
+        L"/appearance - Update appearance without deploying schemas\n"
+        L"/appearance-to <shared-dir> <user-dir> - Update detached appearance\n"
         L"/dict list - List user dictionaries\n"
         L"/dict backup <dict> - Backup a user dictionary\n"
         L"/dict restore <file> - Restore a user dictionary snapshot\n"
@@ -38,6 +40,8 @@ static int ShowHelp() {
         L"/deploy\t\t- Update Workspace\n"
         L"/deploy-to <shared-dir> <user-dir> - Deploy a detached profile\n"
         L"/dict\t\t- Manage dictionary\n"
+        L"/appearance - Update appearance without deploying schemas\n"
+        L"/appearance-to <shared-dir> <user-dir> - Update detached appearance\n"
         L"/dict list\t\t- List user dictionaries\n"
         L"/dict backup <dict>\t- Backup a user dictionary\n"
         L"/dict restore <file>\t- Restore a user dictionary snapshot\n"
@@ -93,6 +97,10 @@ static bool StartPersonalServer() {
 #endif
 
 int wmain(int argc, wchar_t* argv[]) {
+  if (argc > 1 && IsOption(argv[1], L"/prepare-to"))
+    return argc == 4 ? Configurator::DeployTo(argv[2], argv[3], false, true) : 2;
+  if (argc > 1 && IsOption(argv[1], L"/appearance-to"))
+    return argc == 4 ? Configurator::DeployTo(argv[2], argv[3], true) : 2;
   if (argc > 1 && IsOption(argv[1], L"/deploy-to")) {
     return argc == 4 ? Configurator::DeployTo(argv[2], argv[3]) : 2;
   }
@@ -183,6 +191,9 @@ static int Run(int argc, wchar_t* argv[]) {
       (IsOption(args.front(), L"/?") || IsOption(args.front(), L"/help"))) {
     return ShowHelp();
   }
+
+  if (args.size() == 1 && IsOption(args.front(), L"/appearance"))
+    return Configurator::ApplyAppearance();
 
   Configurator configurator;
   configurator.Initialize();

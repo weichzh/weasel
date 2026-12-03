@@ -17,6 +17,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include "PreparedWorkspace.h"
+#include <WeaselPrebuilt.h>
 
 namespace {
 
@@ -67,12 +69,16 @@ Configurator::Configurator() {
 
 static void InitializeDeployer(const std::filesystem::path& shared,
                                const std::filesystem::path& user,
-                               const std::filesystem::path& logs) {
+                               const std::filesystem::path& logs,
+                               const std::filesystem::path& staging = {}) {
   RIME_STRUCT(RimeTraits, weasel_traits);
   std::string shared_dir = wtou8(shared.wstring());
   std::string user_dir = wtou8(user.wstring());
   weasel_traits.shared_data_dir = shared_dir.c_str();
   weasel_traits.user_data_dir = user_dir.c_str();
+  std::string stage = wtou8(staging.wstring());
+  if (!stage.empty())
+    weasel_traits.staging_dir = stage.c_str();
   weasel_traits.prebuilt_data_dir = weasel_traits.shared_data_dir;
   std::string distribution_name = wtou8(get_weasel_ime_name());
   weasel_traits.distribution_name = distribution_name.c_str();
@@ -106,8 +112,74 @@ static int DeployConfigs() {
   return 0;
 }
 
+static int CompileAppearance(const std::filesystem::path& shared,
+                             const std::filesystem::path& user,
+                             const std::filesystem::path& logs,
+                             bool notify_server) {
+  namespace fs = std::filesystem;
+  // Rime compares config source timestamps at whole-second resolution. A
+  // fresh staging directory also keeps the old style readable until success.
+  const auto build = user / L"build";
+  const auto stage = build / (L".appearance-" + std::to_wstring(GetCurrentProcessId())
+                              + L"-" + std::to_wstring(GetTickCount64()));
+  try {
+    fs::create_directories(build);
+    if (!fs::create_directory(stage))
+      return 1;
+    struct Cleanup {
+      const fs::path& path;
+      ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{stage};
+    InitializeDeployer(shared, user, logs, stage);
+    if (!rime_get_api()->deploy_config_file("weasel.yaml", "config_version") ||
+        !MoveFileExW((stage / L"weasel.yaml").c_str(), (build / L"weasel.yaml").c_str(),
+                     MOVEFILE_REPLACE_EXISTING))
+      return 4;
+  } catch (const fs::filesystem_error& e) {
+    LOG(ERROR) << e.what();
+    return 4;
+  }
+  if (notify_server) {
+    weasel::Client client;
+    if (client.Connect() && !client.RefreshAppearance())
+      return 6;
+  }
+  return 0;
+}
+
+int Configurator::ApplyAppearance() {
+  return CompileAppearance(WeaselSharedDataPath(), WeaselUserDataPath(),
+                           WeaselLogPath(), true);
+}
+
+// Always let native deployment reconcile the prepared cache against the real
+// inputs, run installation/user-dictionary upgrades and clean its trash. Only
+// this final pass may touch the original profile's mutable state.
+static int FinishWorkspace(PreparedWorkspace& stage,
+                           const std::filesystem::path& shared,
+                           const std::filesystem::path& user,
+                           const std::filesystem::path& logs, bool ready) {
+  try {
+    // Recreate components: their config resolvers bind the staging path at
+    // registration, before the first config is opened.
+    rime_get_api()->finalize();
+    InitializeDeployer(shared, user, logs, stage.Build());
+    if (!ready)
+      weasel::SeedWanxiangPrebuilt(rime_get_api(), shared, user, stage.Build());
+    const int result = DeployConfigs();
+    rime_get_api()->finalize();
+    if (!result)
+      stage.Publish(user);
+    return result;
+  } catch (const std::filesystem::filesystem_error& e) {
+    LOG(ERROR) << e.what();
+    return 1;
+  }
+}
+
 int Configurator::DeployTo(const std::filesystem::path& shared_dir,
-                           const std::filesystem::path& user_dir) {
+                           const std::filesystem::path& user_dir,
+                           bool appearance_only, bool prepare_only) {
   namespace fs = std::filesystem;
   try {
     if (!fs::is_regular_file(shared_dir / L"default.yaml") ||
@@ -120,9 +192,23 @@ int Configurator::DeployTo(const std::filesystem::path& shared_dir,
       return 2;
     auto logs = user / L"logs";
     fs::create_directories(logs);
+    if (appearance_only)
+      return CompileAppearance(shared, user, logs, false);
     InitializeDeployer(shared, user, logs);
-    return DeployConfigs();
-  } catch (const fs::filesystem_error& e) {
+    if (prepare_only) {
+      auto rime = rime_get_api();
+      weasel::SeedWanxiangPrebuilt(rime, shared, user, user / L"build");
+      return RIME_API_AVAILABLE(rime, run_task) &&
+                     rime->run_task("workspace_update") &&
+                     rime->deploy_config_file("weasel.yaml", "config_version")
+                 ? 0 : 3;
+    }
+    PreparedWorkspace stage;
+    const bool ready = stage.Prepare(shared, user);
+    return FinishWorkspace(stage, shared, user, logs, ready);
+  } catch (const PreparedWorkspace::LinkedBuild&) {
+    return 2;
+  } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;
   }
@@ -190,6 +276,21 @@ int Configurator::Run(bool installing) {
 }
 
 int Configurator::UpdateWorkspace(bool report_errors) {
+  PreparedWorkspace stage;
+  bool ready = false;
+  bool native_in_place = false;
+  const auto user = WeaselUserDataPath();
+  try {
+    ready = stage.Prepare(WeaselSharedDataPath(), user);
+  } catch (const PreparedWorkspace::LinkedBuild& link) {
+    LOG(WARNING) << "Linked build path " << link.path.u8string()
+                 << "; falling back to exclusive native in-place deployment.";
+    native_in_place = true;
+  } catch (const std::exception& e) {
+    LOG(ERROR) << e.what();
+    return 1;
+  }
+
   HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerMutex");
   if (!hMutex) {
     LOG(ERROR) << "Error creating WeaselDeployerMutex.";
@@ -210,18 +311,32 @@ int Configurator::UpdateWorkspace(bool report_errors) {
 
   weasel::Client client;
   const bool service_was_running = client.Connect();
+  if (!service_was_running && GetLastError() != ERROR_FILE_NOT_FOUND) {
+    LOG(ERROR) << "Cannot establish whether the input service is running.";
+    CloseHandle(hMutex);
+    return 5;
+  }
   if (service_was_running) {
     LOG(INFO) << "Turning WeaselServer into maintenance mode.";
-    client.StartMaintenance();
+    if (!client.StartMaintenance()) {
+      CloseHandle(hMutex);
+      if (client.Connect())
+        client.EndMaintenance();
+      return 5;
+    }
   }
 
-  const int result = DeployConfigs();
+  const int result = native_in_place
+                         ? DeployConfigs()
+                         : FinishWorkspace(stage, WeaselSharedDataPath(), user,
+                                           WeaselLogPath(), ready);
 
   CloseHandle(hMutex);  // should be closed before resuming service.
 
   if (client.Connect()) {
     LOG(INFO) << "Resuming service.";
-    client.EndMaintenance();
+    if (!client.EndMaintenance() && !result)
+      return 5;
   } else if (service_was_running && !result) {
     LOG(ERROR)
         << "Deployed the workspace but could not reconnect to WeaselServer.";
