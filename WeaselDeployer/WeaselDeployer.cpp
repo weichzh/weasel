@@ -22,7 +22,8 @@ static int ShowHelp() {
                  sizeof(msg) / sizeof(TCHAR))) {
     std::wstring help(msg);
     help.append(
-        L"\n\n/dict list - List user dictionaries\n"
+        L"\n\n/deploy-to <shared-dir> <user-dir> - Deploy a detached profile\n"
+        L"/dict list - List user dictionaries\n"
         L"/dict backup <dict> - Backup a user dictionary\n"
         L"/dict restore <file> - Restore a user dictionary snapshot\n"
         L"/dict export <dict> <file> - Export a user dictionary\n"
@@ -30,19 +31,21 @@ static int ShowHelp() {
     MessageBox(NULL, help.c_str(), L"Weasel Deployer",
                MB_ICONINFORMATION | MB_OK);
   } else {
-    MessageBox(NULL,
-               L"Usage: WeaselDeployer.exe [options]\n"
-               L"/? or /help\t\t- Show this help message\n"
-               L"/deploy\t\t- Update Workspace\n"
-               L"/dict\t\t- Manage dictionary\n"
-               L"/dict list\t\t- List user dictionaries\n"
-               L"/dict backup <dict>\t- Backup a user dictionary\n"
-               L"/dict restore <file>\t- Restore a user dictionary snapshot\n"
-               L"/dict export <dict> <file>\t- Export a user dictionary\n"
-               L"/dict import <dict> <file>\t- Import a user dictionary\n"
-               L"/sync\t\t- Sync user data\n"
-               L"/install\t\t- Install Weasel (Initial deployment)",
-               L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
+    MessageBox(
+        NULL,
+        L"Usage: WeaselDeployer.exe [options]\n"
+        L"/? or /help\t\t- Show this help message\n"
+        L"/deploy\t\t- Update Workspace\n"
+        L"/deploy-to <shared-dir> <user-dir> - Deploy a detached profile\n"
+        L"/dict\t\t- Manage dictionary\n"
+        L"/dict list\t\t- List user dictionaries\n"
+        L"/dict backup <dict>\t- Backup a user dictionary\n"
+        L"/dict restore <file>\t- Restore a user dictionary snapshot\n"
+        L"/dict export <dict> <file>\t- Export a user dictionary\n"
+        L"/dict import <dict> <file>\t- Import a user dictionary\n"
+        L"/sync\t\t- Sync user data\n"
+        L"/install\t\t- Install Weasel (Initial deployment)",
+        L"Weasel Deployer", MB_ICONINFORMATION | MB_OK);
   }
   return 0;
 }
@@ -63,12 +66,56 @@ static void DetachGuiConsole() {
   FreeConsole();
 }
 
+#ifdef WEASEL_PERSONAL
+static int OpenPersonalSettings(bool first_run) {
+  auto path = WeaselSharedDataPath().parent_path() / L"WeaselSettings.exe";
+  SHELLEXECUTEINFOW info = {sizeof(info)};
+  info.fMask = SEE_MASK_NOCLOSEPROCESS;
+  info.lpFile = path.c_str();
+  info.lpParameters = first_run ? L"/first-run" : nullptr;
+  info.nShow = SW_SHOWNORMAL;
+  if (!ShellExecuteExW(&info))
+    return 1;
+  WaitForSingleObject(info.hProcess, INFINITE);
+  DWORD result = 1;
+  GetExitCodeProcess(info.hProcess, &result);
+  CloseHandle(info.hProcess);
+  return static_cast<int>(result);
+}
+
+static bool StartPersonalServer() {
+  const auto server =
+      WeaselSharedDataPath().parent_path() / L"WeaselServer.exe";
+  return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open",
+                                                 server.c_str(), nullptr,
+                                                 nullptr, SW_SHOWNORMAL)) > 32;
+}
+#endif
+
 int wmain(int argc, wchar_t* argv[]) {
+  if (argc > 1 && IsOption(argv[1], L"/deploy-to")) {
+    return argc == 4 ? Configurator::DeployTo(argv[2], argv[3]) : 2;
+  }
   if (!IsDictionaryCli(argc, argv)) {
     // The GUI entry points are launched from the tray or Explorer. Detach
     // from the inherited or newly created console so those paths stay silent.
     DetachGuiConsole();
   }
+#ifdef WEASEL_PERSONAL
+  if (argc == 2 && IsOption(argv[1], L"/activate")) {
+    // Let the editor inspect the last deployed schema list before librime's
+    // first maintenance pass can replace it with the new bundle's defaults.
+    const int result = OpenPersonalSettings(true);
+    return StartPersonalServer() ? result : 1;
+  }
+  const bool activate =
+      argc == 2 && (IsOption(argv[1], L"/activate-quiet") ||
+                    IsOption(argv[1], L"/activate-resources"));
+  // The settings process invokes /deploy on Apply. Do not hold either
+  // deployer mutex, or create the live profile, while the user is editing.
+  if (argc == 1 || (argc == 2 && IsOption(argv[1], L"/install")))
+    return OpenPersonalSettings(argc == 2);
+#endif
 
   HINSTANCE hInstance = GetModuleHandle(NULL);
   LoadWeaselLogLevelFromRegistry();
@@ -112,6 +159,17 @@ int wmain(int argc, wchar_t* argv[]) {
   _Module.Term();
   ::CoUninitialize();
 
+#ifdef WEASEL_PERSONAL
+  if (activate) {
+    if (!StartPersonalServer())
+      ret = 1;
+    if (ret && IsOption(argv[1], L"/activate-resources"))
+      MessageBoxW(nullptr,
+                  L"资源已切换，但部署未成功。可在设置中重新应用，"
+                  L"或运行同一资源更新包并加 /restore 恢复上一版。",
+                  L"万象资源", MB_OK | MB_ICONWARNING);
+  }
+#endif
   return ret;
 }
 
@@ -136,6 +194,11 @@ static int Run(int argc, wchar_t* argv[]) {
   if (IsOption(args.front(), L"/deploy") && args.size() == 1) {
     return configurator.UpdateWorkspace();
   }
+#ifdef WEASEL_PERSONAL
+  if (args.size() == 1 && (IsOption(args[0], L"/activate-quiet") ||
+                           IsOption(args[0], L"/activate-resources")))
+    return configurator.UpdateWorkspace();
+#endif
 
   if (IsOption(args.front(), L"/dict")) {
     return configurator.DictManagement(

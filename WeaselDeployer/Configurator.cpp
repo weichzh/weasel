@@ -9,6 +9,7 @@
 #include <WeaselIPC.h>
 #include <WeaselIPCData.h>
 #include <WeaselUtility.h>
+#include <WeaselWorkspace.h>
 #pragma warning(disable : 4005)
 #include <rime_api.h>
 #include <rime_levers_api.h>
@@ -16,7 +17,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include "WeaselDeployer.h"
 
 namespace {
 
@@ -65,10 +65,12 @@ Configurator::Configurator() {
   CreateFileIfNotExist("weasel.custom.yaml");
 }
 
-void Configurator::Initialize() {
+static void InitializeDeployer(const std::filesystem::path& shared,
+                               const std::filesystem::path& user,
+                               const std::filesystem::path& logs) {
   RIME_STRUCT(RimeTraits, weasel_traits);
-  std::string shared_dir = wtou8(WeaselSharedDataPath().wstring());
-  std::string user_dir = wtou8(WeaselUserDataPath().wstring());
+  std::string shared_dir = wtou8(shared.wstring());
+  std::string user_dir = wtou8(user.wstring());
   weasel_traits.shared_data_dir = shared_dir.c_str();
   weasel_traits.user_data_dir = user_dir.c_str();
   weasel_traits.prebuilt_data_dir = weasel_traits.shared_data_dir;
@@ -77,13 +79,53 @@ void Configurator::Initialize() {
   weasel_traits.distribution_code_name = WEASEL_CODE_NAME;
   weasel_traits.distribution_version = WEASEL_PRODUCT_VERSION;
   weasel_traits.app_name = "rime.weasel";
-  std::string log_dir = WeaselLogPath().u8string();
+  std::string log_dir = wtou8(logs.wstring());
   weasel_traits.log_dir = log_dir.c_str();
   RimeApi* rime_api = rime_get_api();
   assert(rime_api);
   rime_api->setup(&weasel_traits);
   LOG(INFO) << "WeaselDeployer reporting.";
   rime_api->deployer_initialize(NULL);
+}
+
+void Configurator::Initialize() {
+  InitializeDeployer(WeaselSharedDataPath(), WeaselUserDataPath(),
+                     WeaselLogPath());
+}
+
+static int DeployConfigs() {
+  RimeApi* rime = rime_get_api();
+  if (!rime->deploy()) {
+    LOG(ERROR) << "Failed to deploy the input schemas.";
+    return 3;
+  }
+  if (!rime->deploy_config_file("weasel.yaml", "config_version")) {
+    LOG(ERROR) << "Failed to deploy weasel.yaml.";
+    return 4;
+  }
+  return 0;
+}
+
+int Configurator::DeployTo(const std::filesystem::path& shared_dir,
+                           const std::filesystem::path& user_dir) {
+  namespace fs = std::filesystem;
+  try {
+    if (!fs::is_regular_file(shared_dir / L"default.yaml") ||
+        !fs::is_regular_file(shared_dir / L"weasel.yaml") || user_dir.empty())
+      return 2;
+    const auto user = fs::weakly_canonical(fs::absolute(user_dir));
+    const auto shared = fs::canonical(shared_dir);
+    if (!weasel::IsDetachedUserDirectory(user_dir, shared,
+                                         WeaselUserDataPath()))
+      return 2;
+    auto logs = user / L"logs";
+    fs::create_directories(logs);
+    InitializeDeployer(shared, user, logs);
+    return DeployConfigs();
+  } catch (const fs::filesystem_error& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
 }
 
 static bool configure_switcher(RimeLeversApi* api,
@@ -167,26 +209,25 @@ int Configurator::UpdateWorkspace(bool report_errors) {
   }
 
   weasel::Client client;
-  if (client.Connect()) {
+  const bool service_was_running = client.Connect();
+  if (service_was_running) {
     LOG(INFO) << "Turning WeaselServer into maintenance mode.";
     client.StartMaintenance();
   }
 
-  {
-    RimeApi* rime = rime_get_api();
-    // initialize default config, preset schemas
-    rime->deploy();
-    // initialize weasel config
-    rime->deploy_config_file("weasel.yaml", "config_version");
-  }
+  const int result = DeployConfigs();
 
   CloseHandle(hMutex);  // should be closed before resuming service.
 
   if (client.Connect()) {
     LOG(INFO) << "Resuming service.";
     client.EndMaintenance();
+  } else if (service_was_running && !result) {
+    LOG(ERROR)
+        << "Deployed the workspace but could not reconnect to WeaselServer.";
+    return 5;
   }
-  return 0;
+  return result;
 }
 
 int Configurator::DictManagement() {
@@ -363,14 +404,12 @@ int Configurator::SyncUserData() {
     client.StartMaintenance();
   }
 
-  {
-    RimeApi* rime = rime_get_api();
-    if (!rime->sync_user_data()) {
-      LOG(ERROR) << "Error synching user data.";
-      CloseHandle(hMutex);
-      return 1;
-    }
+  RimeApi* rime = rime_get_api();
+  const bool syncing = rime->sync_user_data();
+  if (syncing) {
     rime->join_maintenance_thread();
+  } else {
+    LOG(ERROR) << "Error syncing user data.";
   }
 
   CloseHandle(hMutex);  // should be closed before resuming service.
@@ -379,5 +418,5 @@ int Configurator::SyncUserData() {
     LOG(INFO) << "Resuming service.";
     client.EndMaintenance();
   }
-  return 0;
+  return syncing ? 0 : 1;
 }

@@ -1,0 +1,32 @@
+#include <winver.h>
+#include "../include/WeaselResourceVersion.h"
+
+101 ICON "..\\resource\\weasel.ico"
+
+LANGUAGE 0x04, 0x02
+
+1 VERSIONINFO
+ FILEVERSION WEASEL_RC_FIXED_VERSION
+ PRODUCTVERSION WEASEL_RC_FIXED_VERSION
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "FileDescription", "Weasel Settings"
+            VALUE "FileVersion", WEASEL_RC_FILE_VERSION
+            VALUE "InternalName", "WeaselSettings"
+            VALUE "OriginalFilename", "WeaselSettings.exe"
+            VALUE "ProductVersion", WEASEL_RC_PRODUCT_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

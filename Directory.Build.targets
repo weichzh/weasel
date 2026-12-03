@@ -1,0 +1,18 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <_WeaselPersonalBinary Condition="'$(MSBuildProjectName)' == 'WeaselSettings' Or ('$(WeaselPersonal)' == 'true' And ('$(MSBuildProjectName)' == 'WeaselServer' Or '$(MSBuildProjectName)' == 'WeaselTSF' Or '$(MSBuildProjectName)' == 'WeaselDeployer' Or '$(MSBuildProjectName)' == 'WeaselSetup' Or '$(MSBuildProjectName)' == 'RimeWithWeasel'))">true</_WeaselPersonalBinary>
+  </PropertyGroup>
+  <Import Project="$(MSBuildThisFileDirectory)PersonalRelease.props" Condition="'$(_WeaselPersonalBinary)' == 'true'" />
+  <PropertyGroup Condition="'$(_WeaselPersonalBinary)' == 'true'">
+    <_WeaselPersonalFixedVersion>$(PersonalVersion.Replace('.', ',')),0</_WeaselPersonalFixedVersion>
+    <_WeaselPersonalVersionDefines>WEASEL_PERSONAL_VERSION=$(PersonalVersion);WEASEL_PERSONAL_FIXED_VERSION=$(_WeaselPersonalFixedVersion)</_WeaselPersonalVersionDefines>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(_WeaselPersonalBinary)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>WEASEL_PERSONAL;$(_WeaselPersonalVersionDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ResourceCompile>
+      <PreprocessorDefinitions>WEASEL_PERSONAL;WEASEL_PERSONAL_FILE_VERSION=$(PersonalVersion).0;$(_WeaselPersonalVersionDefines);%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+</Project>

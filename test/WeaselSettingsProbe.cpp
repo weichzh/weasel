@@ -1,0 +1,242 @@
+#include <windows.h>
+
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+#include "Settings.h"
+#include "PatchYaml.h"
+#include "rime_api.h"
+
+using namespace settings;
+
+void Check(bool ok, const char* detail) {
+  if (!ok)
+    throw std::runtime_error(detail);
+}
+void Write(const fs::path& path, const std::string& data) {
+  std::ofstream stream(path, std::ios::binary);
+  stream << data;
+  Check(bool(stream), "fixture write failed");
+}
+std::string Read(const fs::path& path) {
+  std::ifstream stream(path, std::ios::binary);
+  Check(bool(stream), "missing file");
+  return {std::istreambuf_iterator<char>(stream), {}};
+}
+void Candidate(RimeApi* api,
+               RimeSessionId session,
+               const char* keys,
+               const char* expected) {
+  api->clear_composition(session);
+  Check(api->simulate_key_sequence(session, keys), keys);
+  RIME_STRUCT(RimeContext, context);
+  Check(api->get_context(session, &context), "no Rime context");
+  bool found = false;
+  for (int i = 0; i < context.menu.num_candidates; ++i)
+    if (std::string_view(context.menu.candidates[i].text) == expected)
+      found = true;
+  api->free_context(&context);
+  Check(found, expected);
+  std::cout << keys << " -> " << expected << '\n';
+}
+
+void Engine(const Workspace& w, bool contextOn, bool withWords) {
+  auto dll = LoadLibraryExW((w.deployer.parent_path() / "rime.dll").c_str(),
+                            nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+  Check(dll != nullptr, "missing rime.dll");
+  auto get = reinterpret_cast<decltype(&rime_get_api)>(
+      GetProcAddress(dll, "rime_get_api"));
+  Check(get != nullptr, "missing Rime API");
+  auto* api = get();
+  Check(std::string_view(api->get_version()) == "1.18.0", "wrong Rime version");
+  const auto shared = Utf8(w.shared.wstring());
+  const auto user = Utf8(w.user.wstring());
+  const auto log = Utf8((w.user / "logs").wstring());
+  RIME_STRUCT(RimeTraits, traits);
+  traits.shared_data_dir = shared.c_str();
+  traits.user_data_dir = user.c_str();
+  traits.log_dir = log.c_str();
+  traits.app_name = "rime.settings-probe";
+  api->setup(&traits);
+  api->initialize(nullptr);
+  const auto session = api->create_session();
+  Check(session != 0, "missing session");
+  char schema[128]{};
+  Check(api->get_current_schema(session, schema, sizeof(schema)) &&
+            std::string_view(schema) == "wanxiang_english",
+        "old selected schema lost");
+  Check(api->select_schema(session, "wanxiang"), "Wanxiang not enabled");
+  Check(bool(api->get_option(session, "context_reorder")) == contextOn,
+        "context option readback failed");
+  if (withWords) {
+    Candidate(api, session, "nihc", "你好");
+    Candidate(api, session, "yx", "隔离邮箱");
+    Candidate(api, session, "wawffh", "瓦纹坊");
+    Candidate(api, session, "hhhhh", "哈哈哈哈哈");
+    Candidate(api, session, "zzold", "原有短语");
+  }
+  api->destroy_session(session);
+  api->finalize();
+}
+
+void ApplyOrThrow(const Workspace& w,
+                  const Profile& profile,
+                  const Draft& draft,
+                  const std::optional<Migration>& migration = {}) {
+  auto result = Apply(w, profile, draft, migration);
+  if (!result.empty())
+    throw std::runtime_error(Utf8(result));
+}
+
+int wmain(int argc, wchar_t** argv) {
+  try {
+    Check(argc == 4, "usage: SettingsProbe SHARED USER DEPLOYER");
+    Workspace w{argv[1], argv[2], argv[3], true};
+    CheckWorkspace(w);
+    Check(!fs::exists(w.user), "probe needs a new directory");
+    const auto original = Load(w);
+    Check(original.draft.layout == -1 && !original.draft.context &&
+              !fs::exists(w.user),
+          "loading first run wrote data or chose a layout");
+
+    fs::create_directories(w.user);
+    const auto list = w.user / "default.custom.yaml";
+    const auto main = w.user / "wanxiang.custom.yaml";
+    const auto style = w.user / "weasel.custom.yaml";
+    const auto legacy = w.user / "legacy_fixed.dict.yaml";
+    const std::string preserved = "  menu/page_size: 6 # 现有偏好\n";
+    const std::string oldSelection =
+        "\xef\xbb\xbf"
+        "patch:\n  schema_list:\n    - schema: luna_pinyin # 旧安装独有\n"
+        "    - schema: wanxiang_english # 可用的旧选择\n"
+        "  menu/page_size: 6 # 其他未知设置\n";
+    Write(list, oldSelection);
+    Write(w.user / "user.yaml",
+          "var:\n  previously_selected_schema: wanxiang_english\n");
+    Write(main,
+          "patch:\n  speller/algebra:\n    __patch:\n"
+          "      - wanxiang_algebra:/base/全拼 # 自己的注释\n"
+          "      - wanxiang_algebra:/26jian\n" +
+              preserved + "  custom_phrase/dictionary: legacy_fixed\n");
+    Write(legacy,
+          "---\nname: legacy_fixed\nversion: '1'\n...\n原有短语\tzzold\t80\n");
+    Write(style,
+          "patch: {style/layout/margin_x: 17, style/font_point: 16} # "
+          "既有外观\n");
+    const auto source = w.user / "import.tsv";
+    Write(source, "隔离邮箱\tyx\t300\n");
+
+    const auto prior = Load(w);
+    const Pronunciations pronunciations(w.shared);
+    auto draft = prior.draft;
+    draft.layout = 0;
+    draft.context = true;
+    draft.appearance.theme = Theme::Ink;
+    draft.appearance.points = 18;
+    draft.appearance.horizontal = false;
+    draft.appearance.spacing = 19;
+    for (auto& word : Import(source, true, pronunciations))
+      MergeWord(draft.words, std::move(word));
+    const auto native = w.user / "imports.dict.yaml";
+    Write(native,
+          "---\nname: imports\ncolumns: [text, code, weight]\n"
+          "...\n瓦纹坊\twa wen fang\t5000\n");
+    for (auto& word : Import(native, false, pronunciations))
+      MergeWord(draft.words, std::move(word));
+    MergeWord(draft.words, {true, "隔离邮箱", "yx", 700});
+    Check(draft.words.size() == 2 && draft.words.front().weight == 700,
+          "import merge failed");
+    const auto malformed = w.user / "invalid.tsv";
+    Write(malformed, "邮箱\tyx\t100\n坏行\t0\t100\n");
+    bool rejected = false;
+    try {
+      Import(malformed, true, pronunciations);
+    } catch (...) {
+      rejected = true;
+    }
+    Check(rejected, "invalid import was accepted");
+
+    auto noDeployer = w;
+    noDeployer.deployer = w.user / "missing.exe";
+    const auto untouched = Read(main);
+    Check(!Apply(noDeployer, prior, draft).empty() && untouched == Read(main),
+          "missing deployer changed source");
+    const auto migration = InspectMigration(w);
+    Check(migration.missing == std::vector<std::string>{"luna_pinyin"} &&
+              migration.kept ==
+                  std::vector<std::string>{"wanxiang_english", "wanxiang"},
+          "migration preview did not classify missing and usable schemas");
+    Check(!Apply(w, prior, draft).empty() && Read(list) == oldSelection &&
+              !fs::exists(w.user / "build"),
+          "migration without consent changed settings");
+    ApplyOrThrow(w, prior, draft, migration);
+    const auto deployed = Load(w);
+    Check(deployed.enabled && deployed.draft == draft,
+          "saved state differs from draft");
+    Check(Read(main).find(preserved) != std::string::npos,
+          "unrelated patch was changed");
+    const auto migrated = Read(list);
+    Check(
+        migrated.find("luna_pinyin") == migrated.npos &&
+            migrated.find("wanxiang_english # 可用的旧选择") <
+                migrated.find("{schema: wanxiang}") &&
+            migrated.find("menu/page_size: 6 # 其他未知设置") != migrated.npos,
+        "usable schema order or unrelated YAML lost during migration");
+    Check(
+        Read(w.user / "default.custom.yaml.weasel-settings-1.bak") ==
+                oldSelection &&
+            Read(w.user / "schema-list.weasel-settings-1.bak.yaml")
+                    .find("luna_pinyin") != std::string::npos,
+        "migration did not save an exact copy of the original list and patch");
+    Check(Read(legacy).find("原有短语") != std::string::npos,
+          "legacy dictionary changed");
+    Check(Read(style).find("# 既有外观") != std::string::npos,
+          "existing style comment lost");
+
+    Yaml compiled(Read(w.user / "build" / "weasel.yaml"));
+    for (const auto& [key, value] :
+         AppearancePatch(draft.appearance, prior.draft.appearance))
+      Check(Scalar(compiled.Root().Path(key)) == value, key.c_str());
+    Check(Scalar(compiled.Root().Path("style/layout/margin_x")) == "17",
+          "unrelated style lost");
+    Engine(w, true, true);
+
+    Workspace blocked = w;
+    blocked.user = w.user.parent_path() / "blocked";
+    fs::create_directories(blocked.user);
+    Write(blocked.user / "logs", "blocking fixture");
+    const auto blockedProfile = Load(blocked);
+    auto blockedDraft = blockedProfile.draft;
+    blockedDraft.layout = 1;
+    const auto failure = Apply(blocked, blockedProfile, blockedDraft);
+    Check(failure.find(L"部署器忙或无法访问工作区") != failure.npos &&
+              !fs::exists(blocked.user / "wanxiang.custom.yaml") &&
+              Read(blocked.user / "logs") == "blocking fixture",
+          "real deployer failure did not restore staged settings");
+
+    auto later = deployed.draft;
+    later.context = false;
+    later.words.clear();
+    // The engine test explicitly switched schemes; preserve that new selection
+    // during Apply, then select English again for the next default-session
+    // probe.
+    const Yaml selected(Read(w.user / "user.yaml"));
+    ApplyOrThrow(w, deployed, later);
+    const Yaml reloadedSelection(Read(w.user / "user.yaml"));
+    Check(Scalar(reloadedSelection.Root().Path(
+              "var/previously_selected_schema")) ==
+              Scalar(selected.Root().Path("var/previously_selected_schema")),
+          "apply changed active selection");
+    Check(Load(w).draft == later,
+          "second apply did not remove entries or switch context off");
+    Write(w.user / "user.yaml",
+          "var:\n  previously_selected_schema: wanxiang_english\n");
+    Engine(w, false, false);
+    std::cout << "Passed: isolated Settings + real deployer + real engine\n";
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
