@@ -1,0 +1,55 @@
+# 万象个人版资源
+
+在仓库根目录用 PowerShell 运行：
+
+```powershell
+$shared = & .\tools\wanxiang\Prepare.ps1
+# 某次构建已准备资源后可完全离线：
+$shared = & .\tools\wanxiang\Prepare.ps1 -Offline
+```
+
+把返回的绝对路径传给 NSIS 的 `/DWEASEL_PERSONAL_DATA=<path>`。资源根为 `build/wanxiang/v<资源包编号>/shared`，同级 `Payload.nsh` 列出安装和卸载的文件。不要把个人文件放进资源根。只取模型时用 `Prepare.ps1 -ModelOnly`。
+
+前端皮肤源文件是 `tools/wanxiang/personal-style.yaml`。每次准备资源都会同步到共享目录，不重新解压 Base。共享 `weasel.yaml` 先应用其中的 `defaults`（浅色 `paper`、深色 `ink`），随后用户可通过自己的 `weasel.custom.yaml` 覆盖这些设置。
+
+## 离线交付
+
+同一目录交付个人版安装 EXE 和 `wanxiang-lts-zh-hans.gram`。模型取自 `$shared\wanxiang-lts-zh-hans.gram`，不压入 EXE。安装器先核对长度（390,786,092 字节）和固定的 SHA-256，再复制到安装目录的 `data` 下；验证不通过就不开始升级。换皮肤、改键位和添加个人词条均不用重新下载模型。
+
+发布源：[万象 Base v18.2.1](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.2.1)。模型署名：[万象拼音语法模型](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS) — amzxyz（发布资产 ID `763629573`）。详见[维护者的再分发与署名答复](https://github.com/amzxyz/rime-wanxiang-data/issues/61#issuecomment-5674524850)和共享目录的 `wanxiang-attribution.txt`。OpenCC 直接使用 Base 自带的转换配置和字典。
+
+上游的 LTS 同名文件会替换，准备脚本按资产 ID 下载。如果旧资产已经下架，用交付时留存的同版 `.gram` 填入 `build/wanxiang/cache`，再运行准备脚本，不要用内容不同的新模型冒充旧版本。
+
+资源编号来自 [PersonalRelease.props](../../PersonalRelease.props)。`version.txt` 保留万象上游版本，`resource-version.txt` 记录实际装入的资源包。两者一开始都是 `18.2.1`；若沿用这版 Base 而更换模型，资源包可升为 `18.2.1-r1`，不需要改程序版本。
+
+## 更新个人文件
+
+Base 默认全拼，满页 6 个候选。初次选择双拼时，可在中文输入状态下输入 `/flypy`（小鹤）或 `/zrm`（自然码），再重新部署。上游命令在用户根目录没有对应补丁时，会使用共享目录 `custom/` 下的主方案、混输、反查、简码和短语五份模板创建补丁。共享模板不会作为用户补丁自动生效。
+
+把已有设置写成 Rime 原生文件，放在资源缓存之外。以小鹤双拼举例（不作为个人版默认键位），用户目录的 `wanxiang.custom.yaml` 可以包含：
+
+```yaml
+patch:
+  speller/algebra:
+    __patch:
+      - wanxiang_algebra:/base/小鹤双拼
+      - wanxiang_algebra:/26jian
+  custom_phrase/dictionary: personal_phrase
+```
+
+如需置顶短语，在 `wanxiang_phrase.custom.yaml` 中把 `translator/dictionary` 一并指向 `personal_phrase`。在 `personal_phrase.dict.yaml` 中使用同名 Rime 字典头，词条按「短语、实际输入码、权重」用 Tab 分隔。纯双拼选择 `/base/` 下实际使用的布局即可，不挂辅助码词库。
+
+```powershell
+& .\tools\wanxiang\Update-UserData.ps1 -UserDir $userDir -Files $personalFiles
+```
+
+默认拒绝覆盖；要更新已有文件，先合并该文件中的其他个人补丁，再显式加 `-Replace`。原文件留有同目录的 `.bak` 副本。该入口只处理指定的 `*.custom.yaml` 和 `personal_*.dict.yaml`，不修改学习库。完成后由使用者重新部署。
+
+## 隔离验证
+
+```powershell
+& .\tools\wanxiang\Prepare.ps1
+& .\test\TestWanxiang.ps1
+```
+
+需要本地 NSIS、Visual Studio x64 工具链和预编译的 `output/rime.dll`。测试在一个无补丁的用户目录检查上游 `/flypy` 生成文件，并重新部署验证小鹤键位和 Base 的 6 候选满页；另用独立用户目录测试自定义 4 候选满页、短语和学习库。用户目录、部署产物和日志都留在打印出的 `build/wanxiang/verify-*`，不启动安装版程序或输入法服务。

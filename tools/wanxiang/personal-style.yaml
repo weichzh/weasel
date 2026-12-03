@@ -1,0 +1,52 @@
+# Applied to the Base frontend defaults, before the user's weasel.custom.yaml.
+defaults:
+  style/color_scheme: paper
+  style/color_scheme_dark: ink
+  style/font_face: "Microsoft YaHei UI, Segoe UI Emoji"
+  style/label_font_face: "Segoe UI, Microsoft YaHei UI"
+  style/comment_font_face: "Microsoft YaHei UI"
+  style/font_point: 14
+  style/label_font_point: 10
+  style/comment_font_point: 11
+  style/horizontal: true
+  style/inline_preedit: true
+  style/label_format: "%s"
+  style/layout/margin_x: 10
+  style/layout/margin_y: 7
+  style/layout/candidate_spacing: 14
+  style/layout/hilite_spacing: 5
+  style/layout/hilite_padding_x: 5
+  style/layout/hilite_padding_y: 4
+  style/layout/corner_radius: 8
+  style/layout/round_corner: 5
+  style/layout/shadow_offset_x: 0
+  style/layout/shadow_offset_y: 2
+  style/layout/shadow_radius: 4
+  preset_color_schemes/paper:
+    name: 纸白
+    color_format: argb
+    back_color: 0xfffaf9f5
+    border_color: 0xffcbc9c1
+    text_color: 0xff222c2a
+    label_color: 0xff606b65
+    comment_text_color: 0xff606b65
+    hilited_candidate_back_color: 0xffdbece3
+    hilited_candidate_text_color: 0xff123f30
+    hilited_label_color: 0xff32604d
+    hilited_comment_text_color: 0xff32604d
+    hilited_mark_color: 0x00000000
+    shadow_color: 0x230d221b
+  preset_color_schemes/ink:
+    name: 墨夜
+    color_format: argb
+    back_color: 0xff232926
+    border_color: 0xff48534b
+    text_color: 0xfff3f2eb
+    label_color: 0xffb0bcb1
+    comment_text_color: 0xffb0bcb1
+    hilited_candidate_back_color: 0xff365345
+    hilited_candidate_text_color: 0xfff3fff4
+    hilited_label_color: 0xffbddec7
+    hilited_comment_text_color: 0xffbddec7
+    hilited_mark_color: 0x00000000
+    shadow_color: 0x42000000
