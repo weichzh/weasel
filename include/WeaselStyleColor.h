@@ -1,6 +1,6 @@
 #pragma once
 
-#include <WeaselIPCData.h>
+#include <WeaselUIData.h>
 #include <array>
 #include <stdexcept>
 #include <string>

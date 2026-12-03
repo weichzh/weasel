@@ -3,7 +3,7 @@
 #define D2D_H
 
 #include <atltypes.h>
-#include <WeaselIPCData.h>
+#include <WeaselUIData.h>
 #include <cstdint>
 #include <d2d1.h>
 #include <d2d1_2.h>

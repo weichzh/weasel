@@ -1,7 +1,7 @@
 #pragma once
 #include "d2d.h"
 #include <atltypes.h>
-#include <WeaselIPCData.h>
+#include <WeaselUIData.h>
 #include <WeaselUI.h>
 
 namespace weasel {
