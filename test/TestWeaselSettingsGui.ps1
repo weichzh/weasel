@@ -517,6 +517,19 @@ try {
     if ([SettingsGuiTest]::IsWindowVisible((Item 107))) { throw 'Generic workspace offered the Wanxiang word editor' }
     Send (Item 100) 0x0100 0x28
     Capture 'shortcuts-minimum'
+    $page = [IntPtr]::Zero
+    do {
+        $page = [SettingsGuiTest]::FindWindowExW($hwnd, $page, 'Weasel.RimeOptionsPage', $null)
+        if ($page -eq [IntPtr]::Zero) { throw 'No visible shortcuts page' }
+    } until ([SettingsGuiTest]::IsWindowVisible($page))
+    $menuKeys = [SettingsGuiTest]::GetDlgItem($page, 6)
+    $resetKeys = [SettingsGuiTest]::GetDlgItem($page, 7)
+    $inherited = Read-Text $menuKeys
+    if (!$inherited -or [SettingsGuiTest]::IsWindowEnabled($resetKeys)) { throw 'Expected inherited menu keys' }
+    [void][SettingsGuiTest]::SendMessageW($menuKeys, 0x000c, [IntPtr]::Zero, 'F6')
+    if (![SettingsGuiTest]::IsWindowEnabled($resetKeys)) { throw 'Menu key override did not enable reset' }
+    Click $resetKeys
+    Wait-Until { (Read-Text $menuKeys) -ceq $inherited -and ![SettingsGuiTest]::IsWindowEnabled($resetKeys) } 'Reset did not restore inherited menu keys'
     Click (Item 2)
     Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Missing discard dialog'
     Click ([SettingsGuiTest]::GetDlgItem([SettingsGuiTest]::Dialog($p.Id), 6))

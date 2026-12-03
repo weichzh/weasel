@@ -61,6 +61,7 @@
     <ClCompile Include="vendor\libyaml\src\parser.c"><WarningLevel>Level1</WarningLevel></ClCompile>
     <ClCompile Include="vendor\libyaml\src\scanner.c"><WarningLevel>Level1</WarningLevel></ClCompile>
     <ClInclude Include="Settings.h" />
+    <ClInclude Include="SettingsTheme.h" />
     <ClInclude Include="Trial.h" />
     <ClInclude Include="PatchYaml.h" />
     <ResourceCompile Include="WeaselSettings.rc" />

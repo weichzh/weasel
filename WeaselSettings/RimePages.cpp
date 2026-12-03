@@ -7,6 +7,7 @@
 
 #include "RimeOptions.h"
 #include "Settings.h"
+#include "SettingsTheme.h"
 
 namespace settings {
 namespace {
@@ -24,6 +25,7 @@ enum Id {
   BindingSchema,
   BindingRows,
   System,
+  SwitchLabel,
 };
 constexpr const wchar_t* kClass = L"Weasel.RimeOptionsPage";
 constexpr const char* kActions[] = {"noop", "inline_ascii", "commit_text",
@@ -53,40 +55,38 @@ struct Page {
            const wchar_t* label,
            DWORD styles,
            DWORD ex = 0) const {
-    auto child = CreateWindowExW(
+    CreateWindowExW(
         ex, cls, label, WS_CHILD | WS_VISIBLE | styles, 0, 0, 0, 0, window,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
         GetModuleHandleW(nullptr), nullptr);
-    SendMessageW(child, WM_SETFONT,
-                 reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)),
-                 FALSE);
   }
   void Init() const {
     if (kind == RimePage::Schemas) {
       Add(Schemes, L"LISTBOX", L"",
           WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
               LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | WS_BORDER);
-      Add(Toggle, L"BUTTON", L"启用", WS_TABSTOP);
-      Add(Up, L"BUTTON", L"上移", WS_TABSTOP);
-      Add(Down, L"BUTTON", L"下移", WS_TABSTOP);
+      Add(Toggle, L"BUTTON", L"启用", WS_TABSTOP | BS_OWNERDRAW);
+      Add(Up, L"BUTTON", L"上移", WS_TABSTOP | BS_OWNERDRAW);
+      Add(Down, L"BUTTON", L"下移", WS_TABSTOP | BS_OWNERDRAW);
       return;
     }
     Add(MenuLabel, L"STATIC",
         L"方案菜单快捷键（空格分隔，例如 Control+grave F4）", 0);
     Add(MenuEdit, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER);
-    Add(MenuReset, L"BUTTON", L"恢复继承", WS_TABSTOP);
+    Add(MenuReset, L"BUTTON", L"恢复继承", WS_TABSTOP | BS_OWNERDRAW);
+    Add(SwitchLabel, L"STATIC", L"中英文切换键", 0);
     for (int i = 0; i < static_cast<int>(kRimeSwitchKeys.size()); ++i) {
       Add(KeyLabel + 20 * i, L"STATIC", kKeyNames[i], 0);
       Add(KeyChoice + 20 * i, L"COMBOBOX", L"",
           WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST);
     }
+    Add(System, L"BUTTON", L"Windows 键盘设置", WS_TABSTOP | BS_OWNERDRAW);
     Add(BindingLabel, L"STATIC", L"方案按键绑定（只读）", 0);
     Add(BindingSchema, L"COMBOBOX", L"",
         WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST);
     Add(BindingRows, L"EDIT", L"",
         WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY |
             WS_BORDER);
-    Add(System, L"BUTTON", L"Windows 键盘设置", WS_TABSTOP);
   }
 
   void Layout(int w, int h) const {
@@ -99,26 +99,27 @@ struct Page {
                  px(std::max(0, height)), TRUE);
     };
     if (kind == RimePage::Schemas) {
-      place(Schemes, 0, 0, w, h - 36);
-      place(Toggle, 0, h - 30, 86, 28);
-      place(Up, 94, h - 30, 72, 28);
-      place(Down, 174, h - 30, 72, 28);
+      place(Schemes, 0, 0, w, h - 40);
+      place(Toggle, 0, h - 32, 86, 32);
+      place(Up, 94, h - 32, 72, 32);
+      place(Down, 174, h - 32, 72, 32);
       return;
     }
     place(MenuLabel, 0, 2, w, 20);
-    place(MenuEdit, 0, 24, w - 98, 25);
-    place(MenuReset, w - 90, 23, 90, 28);
+    place(MenuEdit, 0, 24, w - 98, 32);
+    place(MenuReset, w - 90, 24, 90, 32);
+    place(SwitchLabel, 0, 68, w, 22);
     const int half = w / 2;
     for (int i = 0; i < static_cast<int>(kRimeSwitchKeys.size()); ++i) {
       const int x = i % 2 * half;
-      const int y = 62 + i / 2 * 31;
+      const int y = 92 + i / 2 * 36;
       place(KeyLabel + 20 * i, x, y + 4, 74, 22);
       place(KeyChoice + 20 * i, x + 76, y, half - 84, 180);
     }
-    place(System, half, 122, half - 8, 28);
-    place(BindingLabel, 0, 159, w, 20);
-    place(BindingSchema, 0, 182, w, 190);
-    place(BindingRows, 0, 214, w, h - 214);
+    place(System, half, 164, half - 8, 32);
+    place(BindingLabel, 0, 208, w, 20);
+    place(BindingSchema, 0, 232, w, 190);
+    place(BindingRows, 0, 268, w, h - 268);
   }
 
   void SetFont(HFONT value, BOOL redraw) {
@@ -126,6 +127,17 @@ struct Page {
     for (auto child = GetWindow(window, GW_CHILD); child;
          child = GetWindow(child, GW_HWNDNEXT))
       SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), FALSE);
+    if (kind == RimePage::Shortcuts) {
+      const auto dpi = GetDpiForWindow(window);
+      const auto field = MulDiv(26, dpi, 96);
+      const auto margin = MulDiv(6, dpi, 96);
+      for (int i = 0; i < static_cast<int>(kRimeSwitchKeys.size()); ++i)
+        Msg(KeyChoice + 20 * i, CB_SETITEMHEIGHT, -1, field);
+      Msg(BindingSchema, CB_SETITEMHEIGHT, -1, field);
+      for (int id : {MenuEdit, BindingRows})
+        Msg(id, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN,
+            MAKELPARAM(margin, margin));
+    }
     if (kind == RimePage::Schemas && font) {
       const auto list = Item(Schemes);
       const auto dc = GetDC(list);
@@ -133,7 +145,7 @@ struct Page {
         const auto old = SelectObject(dc, font);
         TEXTMETRICW metrics{};
         if (GetTextMetricsW(dc, &metrics)) {
-          const auto padding = MulDiv(6, GetDpiForWindow(window), 96);
+          const auto padding = MulDiv(10, GetDpiForWindow(window), 96);
           Msg(Schemes, LB_SETITEMHEIGHT, 0, metrics.tmHeight + padding);
         }
         SelectObject(dc, old);
@@ -228,8 +240,13 @@ struct Page {
         const int id = KeyChoice + 20 * i;
         Msg(id, CB_RESETCONTENT);
         auto inherited = std::wstring(L"继承");
-        if (!catalog.inheritedSwitchKeys[i].empty())
-          inherited += L" · " + Wide(catalog.inheritedSwitchKeys[i]);
+        const auto& action = catalog.inheritedSwitchKeys[i];
+        if (!action.empty()) {
+          const auto known = std::find(std::begin(kActions), std::end(kActions), action);
+          inherited += L" · ";
+          inherited += known == std::end(kActions) ? Wide(action)
+                                                   : kActionNames[known - kActions];
+        }
         Msg(id, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(inherited.c_str()));
         int chosen = 0;
         for (int j = 0; j < static_cast<int>(std::size(kActions)); ++j) {
@@ -340,6 +357,9 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
       case WM_CREATE:
         page->Init();
+        page->SetFont(reinterpret_cast<HFONT>(
+                          SendMessageW(GetParent(hwnd), WM_GETFONT, 0, 0)),
+                      FALSE);
         page->Sync();
         return 0;
       case WM_SIZE:
@@ -361,6 +381,11 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 1;
       }
       case WM_DRAWITEM:
+        if (const auto& item = *reinterpret_cast<const DRAWITEMSTRUCT*>(lp);
+            item.CtlType == ODT_BUTTON) {
+          DrawSecondaryAction(item);
+          return TRUE;
+        }
         return SendMessageW(GetParent(hwnd), msg, wp, lp);
       case WM_CTLCOLORSTATIC:
         if (reinterpret_cast<HWND>(lp) != page->Item(BindingRows))

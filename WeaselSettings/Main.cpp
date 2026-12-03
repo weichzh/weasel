@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "SettingsTheme.h"
 #include "SettingIndex.h"
 #include "PatchYaml.h"
 #include <set>
@@ -43,6 +44,10 @@ constexpr int kRailWidth = 150;
 constexpr int kMinWidth = 710 + kRailWidth;
 constexpr int kLayoutHeight = 560;
 constexpr int kMinHeight = 490;
+constexpr int kPageTitleY = 72;
+constexpr int kPageSegmentsY = 114;
+constexpr std::array kPageTitles{L"输入方案", L"外观", L"词与短语", L"快捷键",
+                                 L"搜索设置"};
 constexpr wchar_t kWindowClass[] = L"WeaselSettings";
 constexpr wchar_t kTitle[] = L"小狼毫设置 " WEASEL_PRODUCT_VERSION;
 
@@ -281,15 +286,15 @@ class Window {
     SetWindowSubclass(query_, SearchProc, 1, reinterpret_cast<DWORD_PTR>(this));
     SendMessageW(query_, EM_SETCUEBANNER, TRUE,
                  reinterpret_cast<LPARAM>(L"搜索  Ctrl+F"));
-    Label(L"筛选范围", 6, 28, 81, 82);
-    scope_ = Combo(Scope, 6, 114, 75, 283);
-    Button(L"仅看文件覆盖", OnlyCustom, 6, 411, 75, 124, BS_AUTOCHECKBOX);
-    Button(L"添加应用规则…", NewApp, 6, -164, 75, 136);
+    Label(L"筛选范围", 6, 28, 119, 82);
+    scope_ = Combo(Scope, 6, 114, 113, 283);
+    Button(L"仅看文件覆盖", OnlyCustom, 6, 411, 113, 124, BS_AUTOCHECKBOX);
+    Button(L"添加应用规则…", NewApp, 6, -164, 113, 136);
     results_ =
         Control(L"LISTBOX", L"",
                 WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS |
                     LBS_NOINTEGRALHEIGHT,
-                Results, 6, 28, 115, 654, 208, true, true, WS_EX_CLIENTEDGE);
+                Results, 6, 28, 153, 654, 170, true, true, WS_EX_CLIENTEDGE);
     SetWindowSubclass(results_, SearchProc, 1,
                       reinterpret_cast<DWORD_PTR>(this));
     details_ = Control(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, SettingDetails, 6,
@@ -1000,9 +1005,11 @@ class Window {
                     WS_TABSTOP | LBS_NOTIFY | LBS_HASSTRINGS |
                         LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT,
                     Tabs, -1, 10, 117, 130, 170);
-    for (auto name : {L"输入方案", L"外观", L"词与短语", L"快捷键"})
-      SendMessageW(tabs_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
-    Button(L"配置与诊断", Diagnostics, -1, 12, -57, 126);
+    for (int i = 0; i < 4; ++i)
+      SendMessageW(tabs_, LB_ADDSTRING, 0,
+                   reinterpret_cast<LPARAM>(kPageTitles[i]));
+    pageTitle_ = Label(L"", -1, 28, kPageTitleY, 130, 32);
+    diagnostics_ = Button(L"配置与诊断", Diagnostics, -1, 12, -57, 126);
     auto rimePage = [&](RimePage kind, int page, int y, int height) {
       auto handle = CreateRimePage(hwnd_, kind, draft_.rime, profile_.catalog,
                                    [this] { Update(); });
@@ -1011,11 +1018,10 @@ class Window {
       elements_.push_back({handle, page, 28, y, 654, height, true, true});
       return handle;
     };
-    Button(L"方案列表", ToSchemas, -4, 28, 73, 96, BS_OWNERDRAW);
-    Button(L"万象键位与学习", ToWanxiang, -4, 124, 73, 144, BS_OWNERDRAW);
-    schemas_ = rimePage(RimePage::Schemas, 0, 121, 322);
-    shortcuts_ = rimePage(RimePage::Shortcuts, 3, 82, 365);
-    Label(L"万象键位与学习", 4, 28, 127, 280);
+    Button(L"方案列表", ToSchemas, -4, 28, kPageSegmentsY, 96, BS_OWNERDRAW);
+    Button(L"万象键位与学习", ToWanxiang, -4, 124, kPageSegmentsY, 144, BS_OWNERDRAW);
+    schemas_ = rimePage(RimePage::Schemas, 0, 162, 281);
+    shortcuts_ = rimePage(RimePage::Shortcuts, 3, 114, 333);
     inputHelp_ =
         Label(!profile_.hasWanxiang ? L"未安装万象方案。"
               : first_ ? L"先选你平时使用的双拼键位，应用后即可启用万象。"
@@ -1039,9 +1045,8 @@ class Window {
     Label(L"关闭后暂停学习，已学习的记录仍会保留。", 4, 172, 327, 470, 23,
           true);
 
-    Button(L"皮肤", SkinTab, -2, 28, 73, 92, BS_OWNERDRAW);
-    Button(L"显示偏好", PrefTab, -2, 120, 73, 110, BS_OWNERDRAW);
-    headings_[1] = Label(L"候选窗皮肤", 1, 28, 131, 295, 32);
+    Button(L"皮肤", SkinTab, -2, 28, kPageSegmentsY, 92, BS_OWNERDRAW);
+    Button(L"显示偏好", PrefTab, -2, 120, kPageSegmentsY, 110, BS_OWNERDRAW);
     Label(L"浅色模式", 1, 28, 187, 90);
     theme_ = Combo(ThemeChoice, 1, 148, 181, 145);
     Button(L"编辑…", EditLight, 1, 300, 180, 76);
@@ -1053,8 +1058,8 @@ class Window {
     Label(L"基础候选间距", 1, 28, 345, 114);
     spacing_ = Edit(Spacing, 1, 148, 339, 100, 4, ES_NUMBER);
     appearanceHint_ = Label(L"皮肤若指定了字号或间距，优先使用皮肤值。", 1, 28, 387, 348, 52);
-    Label(L"候选排列", 5, 28, 144, 120);
-    orientation_ = Combo(Orientation, 5, 154, 138, 196);
+    Label(L"候选排列", 5, 28, 164, 120);
+    orientation_ = Combo(Orientation, 5, 154, 158, 196);
     for (auto text : {L"横排", L"竖排", L"竖排文字", L"横排 · 全屏",
                       L"竖排 · 全屏", L"竖排文字 · 全屏"})
       Option(orientation_, text);
@@ -1070,7 +1075,7 @@ class Window {
         Button(L"滚轮切换候选页", Scroll, 5, 28, 325, 280, BS_AUTOCHECKBOX);
     reverse_ = Button(L"向上展开时反转候选顺序", Reverse, 5, 28, 366, 310,
                       BS_AUTOCHECKBOX);
-    headings_[2] = Label(L"候选窗预览", -2, 401, 76, 165, 32);
+    Label(L"候选窗预览", -2, 401, 80, 165, 24);
     previewMode_ = Combo(PreviewMode, -2, 575, 74, 108);
     Option(previewMode_, L"浅色");
     Option(previewMode_, L"深色");
@@ -1095,13 +1100,12 @@ class Window {
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
     wordsUnavailable_ = Label(
-        L"此处管理万象的个人词表。当前工作区未安装万象方案。", 2, 28, 100, 640);
-    Label(L"万象个人词表", 2, 28, 86, 134);
-    search_ = Edit(WordSearch, 2, 166, 81, 275, 256);
+        L"此处管理万象的个人词表。当前工作区未安装万象方案。", 2, 28, 118, 640);
+    search_ = Edit(WordSearch, 2, 166, 72, 275, 256);
     SendMessageW(search_, EM_SETCUEBANNER, TRUE,
                  reinterpret_cast<LPARAM>(L"查找词条、编码或读音"));
     count_ =
-        Control(L"STATIC", L"", SS_LEFT, WordCount, 2, 459, 86, 223, 24, true);
+        Control(L"STATIC", L"", SS_LEFT, WordCount, 2, 459, 80, 223, 24, true);
     Label(L"词类", 2, 28, 127, 120);
     kind_ = Combo(WordKind, 2, 28, 151, 120);
     Option(kind_, L"固定短语");
@@ -1511,6 +1515,7 @@ class Window {
     if (page == 6 && page_ != 6)
       previousPage_ = page_;
     page_ = page;
+    SetWindowTextW(pageTitle_, kPageTitles[page == 6 ? 4 : MainPage()]);
     if (page == 6 && entries_.empty())
       LoadIndex();
     SendMessageW(tabs_, LB_SETCURSEL, page == 6 ? -1 : MainPage(), 0);
@@ -1561,12 +1566,12 @@ class Window {
                                0, L"Microsoft YaHei UI");
     for (const auto& element : elements_) {
       const auto font =
-          element.hwnd == brand_ ||
-                  std::ranges::find(headings_, element.hwnd) != headings_.end()
+          element.hwnd == brand_ || element.hwnd == pageTitle_
               ? headingFont_
           : (element.hwnd == trialHint_ || element.hwnd == status_ ||
              element.hwnd == count_ || element.hwnd == inputHelp_ ||
-             element.hwnd == wordHelp_ || element.hwnd == appearanceHint_)
+             element.hwnd == wordHelp_ || element.hwnd == appearanceHint_ ||
+             element.hwnd == diagnostics_)
               ? hintFont_
               : font_;
       SendMessageW(element.hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font),
@@ -1597,7 +1602,7 @@ class Window {
     auto positions = BeginDeferWindowPos(static_cast<int>(elements_.size()));
     for (const auto& e : elements_) {
       const bool rail = e.hwnd == tabs_ || e.hwnd == query_ ||
-                        e.hwnd == brand_ || GetDlgCtrlID(e.hwnd) == Diagnostics;
+                        e.hwnd == brand_ || e.hwnd == diagnostics_;
       const int x =
           e.x < 0 ? client.right + Px(e.x) : Px(e.x + (rail ? 0 : kRailWidth));
       const int y =
@@ -1888,67 +1893,60 @@ class Window {
     }
   }
 
-  static bool HighContrast() {
-    HIGHCONTRASTW contrast{sizeof(contrast)};
-    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast),
-                                 &contrast, 0) &&
-           (contrast.dwFlags & HCF_HIGHCONTRASTON);
-  }
-
   HBRUSH Surface() const {
-    return HighContrast() ? GetSysColorBrush(COLOR_WINDOW) : paper_;
+    return theme::HighContrast() ? GetSysColorBrush(COLOR_WINDOW) : paper_;
   }
 
   void DrawAction(const DRAWITEMSTRUCT& item) const {
     const bool list = item.CtlType == ODT_LISTBOX;
     const bool nav = list && item.hwndItem == tabs_;
+    const bool mainButton = !list && GetParent(item.hwndItem) == hwnd_;
     const bool segment =
-        !list && (item.CtlID == SkinTab || item.CtlID == PrefTab ||
-                  item.CtlID == ToSchemas || item.CtlID == ToWanxiang);
-    const bool primary = !list && item.hwndItem == apply_;
-    const bool secondary = !list && !segment && !primary;
+        mainButton && (item.CtlID == SkinTab || item.CtlID == PrefTab ||
+                       item.CtlID == ToSchemas || item.CtlID == ToWanxiang);
+    const bool primary = item.hwndItem == apply_;
+    const bool disabled = (item.itemState & ODS_DISABLED) != 0;
+    if (!list && !segment && (!primary || disabled)) {
+      if (item.hwndItem == diagnostics_)
+        theme::DrawSecondary(item, true);
+      else
+        DrawSecondaryAction(item);
+      return;
+    }
     const bool checked = (item.CtlID == SkinTab && page_ == 1) ||
                          (item.CtlID == PrefTab && page_ == 5) ||
                          (item.CtlID == ToSchemas && page_ == 0) ||
                          (item.CtlID == ToWanxiang && page_ == 4);
-    const bool active = segment ? checked
-                        : list  ? (item.itemState & ODS_SELECTED) != 0
-                                : !(item.itemState & ODS_DISABLED);
-    RECT rect = item.rcItem;
-    const bool hc = HighContrast();
+    const bool pressed = (item.itemState & ODS_SELECTED) != 0;
+    const bool active = !disabled && (segment ? checked : list ? pressed : true);
+    const bool hc = theme::HighContrast();
     const COLORREF bg =
-        hc ? GetSysColor(active && !secondary ? COLOR_HIGHLIGHT : COLOR_WINDOW)
-        : secondary ? ((item.itemState & ODS_SELECTED) ? RGB(221, 233, 226)
-                                                       : RGB(249, 250, 249))
+        hc ? GetSysColor(active ? COLOR_HIGHLIGHT : COLOR_WINDOW)
         : (list || segment)
-            ? (active
-                   ? RGB(214, 233, 222)
-                   : (nav || segment ? RGB(241, 245, 242) : RGB(255, 255, 255)))
-        : !active                       ? RGB(229, 233, 230)
-        : item.itemState & ODS_SELECTED ? RGB(23, 66, 49)
-                                        : RGB(37, 91, 68);
+            ? (active ? RGB(214, 233, 222)
+                      : (nav || segment ? RGB(241, 245, 242) : RGB(255, 255, 255)))
+        : pressed ? RGB(23, 66, 49)
+                  : RGB(37, 91, 68);
+    const int saved = SaveDC(item.hDC);
+    RECT rect = item.rcItem;
     SetDCBrushColor(item.hDC, bg);
     if (list || segment) {
       FillRect(item.hDC, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     } else {
-      FillRect(item.hDC, &rect, item.CtlID == Diagnostics && !hc ? railBrush_ : Surface());
-      const int saved = SaveDC(item.hDC);
+      FillRect(item.hDC, &rect, Surface());
       SelectObject(item.hDC, GetStockObject(DC_BRUSH));
       SelectObject(item.hDC, GetStockObject(DC_PEN));
-      SetDCPenColor(item.hDC, hc          ? GetSysColor(COLOR_WINDOWTEXT)
-                              : secondary ? RGB(180, 194, 184)
-                                          : bg);
+      SetDCPenColor(item.hDC, bg);
       RoundRect(item.hDC, rect.left, rect.top, rect.right, rect.bottom, Px(12),
                 Px(12));
-      RestoreDC(item.hDC, saved);
     }
     SetTextColor(item.hDC,
-                 hc ? GetSysColor(active && !secondary ? COLOR_HIGHLIGHTTEXT
-                                                       : COLOR_WINDOWTEXT)
-                 : (item.itemState & ODS_DISABLED) ? RGB(92, 102, 96)
-                 : (list || segment || secondary)  ? RGB(35, 57, 46)
-                 : active                          ? RGB(255, 255, 255)
-                                                   : RGB(88, 99, 92));
+                 hc ? GetSysColor(disabled ? COLOR_GRAYTEXT
+                                  : active ? COLOR_HIGHLIGHTTEXT
+                                           : COLOR_WINDOWTEXT)
+                 : disabled          ? RGB(92, 102, 96)
+                 : (list || segment) ? RGB(35, 57, 46)
+                                     : RGB(255, 255, 255));
     SetBkMode(item.hDC, TRANSPARENT);
     std::wstring text;
     if (list && item.itemID != UINT(-1)) {
@@ -1962,14 +1960,13 @@ class Window {
       text = TextOf(item.hwndItem);
     }
     rect.left += list ? Px(nav ? 14 : 8) : 0;
+    if (const auto font = SendMessageW(item.hwndItem, WM_GETFONT, 0, 0))
+      SelectObject(item.hDC, reinterpret_cast<HFONT>(font));
     DrawTextW(item.hDC, text.c_str(), -1, &rect,
               DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER |
                   (list ? DT_LEFT : DT_CENTER));
-    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
-      rect = item.rcItem;
-      InflateRect(&rect, -Px(3), -Px(3));
-      DrawFocusRect(item.hDC, &rect);
-    }
+    theme::DrawFocus(item);
+    RestoreDC(item.hDC, saved);
   }
 
   LRESULT Handle(UINT message, WPARAM wp, LPARAM lp) {
@@ -1984,7 +1981,7 @@ class Window {
       case WM_CTLCOLORLISTBOX:
         if (reinterpret_cast<HWND>(lp) == tabs_)
           return reinterpret_cast<LRESULT>(
-              HighContrast() ? GetSysColorBrush(COLOR_WINDOW) : railBrush_);
+              theme::HighContrast() ? GetSysColorBrush(COLOR_WINDOW) : railBrush_);
         break;
       case WM_CREATE:
         paper_ = CreateSolidBrush(RGB(255, 255, 255));
@@ -2033,16 +2030,6 @@ class Window {
         RECT rule{Px(kRailWidth + 14), bounds.bottom - Px(86),
                   bounds.right - Px(14), bounds.bottom - Px(86) + 1};
         FillRect(dc, &rule, GetSysColorBrush(COLOR_3DLIGHT));
-        if (AppearancePage()) {
-          RECT group{Px(kRailWidth + 14), Px(9), Px(kRailWidth + 385),
-                     rule.top - Px(2)};
-          const auto border = GetSysColorBrush(HighContrast() ? COLOR_WINDOWTEXT
-                                                              : COLOR_3DLIGHT);
-          FrameRect(dc, &group, border);
-          group.left = Px(kRailWidth + 391);
-          group.right = bounds.right - Px(14);
-          FrameRect(dc, &group, border);
-        }
         EndPaint(hwnd_, &paint);
         return 0;
       }
@@ -2052,7 +2039,7 @@ class Window {
         FillRect(reinterpret_cast<HDC>(wp), &bounds, Surface());
         bounds.right = Px(kRailWidth);
         FillRect(reinterpret_cast<HDC>(wp), &bounds,
-                 HighContrast() ? Surface() : railBrush_);
+                 theme::HighContrast() ? Surface() : railBrush_);
         return 1;
       }
       case WM_SETTINGCHANGE:
@@ -2066,13 +2053,13 @@ class Window {
         if (child == trialInput_ || child == trialOutput_)
           break;
         SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, HighContrast() ? GetSysColor(COLOR_WINDOWTEXT)
+        SetTextColor(dc, theme::HighContrast() ? GetSysColor(COLOR_WINDOWTEXT)
                          : ((child == status_ && error_) ||
                             (child == appearanceHint_ && invalidAppearance_))
                              ? RGB(154, 43, 36)
                              : RGB(34, 43, 40));
         return reinterpret_cast<LRESULT>(
-            child == brand_ && !HighContrast() ? railBrush_ : Surface());
+            child == brand_ && !theme::HighContrast() ? railBrush_ : Surface());
       }
       case WM_NOTIFY: {
         auto* notice = reinterpret_cast<NMHDR*>(lp);
@@ -2420,7 +2407,7 @@ class Window {
   HWND hwnd_{}, tabs_{}, status_{}, apply_{}, cancel_{};
   HWND layout_{}, context_{}, theme_{}, fontSize_{}, orientation_{}, spacing_{};
   HWND list_{}, kind_{}, word_{}, code_{}, remove_{}, wordHelp_{}, inputHelp_{};
-  std::array<HWND, 3> headings_{};
+  HWND pageTitle_{}, diagnostics_{};
   HWND search_{}, count_{}, weight_{}, add_{}, edit_{}, cancelEdit_{},
       import_{};
   std::optional<size_t> editing_;
