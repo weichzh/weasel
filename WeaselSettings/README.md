@@ -32,24 +32,11 @@ $shared = & .\tools\wanxiang\Prepare.ps1 -Offline
 xmake run WeaselSettings /workspace "$shared" "$PWD\build\my-trial"
 ```
 
-**要点「应用」并试打**，还需同架构的个人版部署器和 librime。已有完整个人版构建时，可将它们放在新程序旁，再运行上述预览命令：
-
-```powershell
-Copy-Item .\output\WeaselDeployer.exe, .\output\rime.dll .\build\windows\x64\release
-```
-
-32 位用 `output/Win32` 中的两个文件，放到 `build/windows/x86/release`。隔离模式只向指定的测试用户目录部署；不要指向日用用户目录。
-
-**随安装包构建**时仍使用 MSBuild。开发者 PowerShell 中的对应命令如下，产物分别是 `output/WeaselSettings.exe` 和 `output/Win32/WeaselSettings.exe`：
-
-```powershell
-msbuild weasel.sln /t:WeaselSettings /p:Configuration=Release /p:Platform=x64
-msbuild weasel.sln /t:WeaselSettings /p:Configuration=Release /p:Platform=Win32
-```
+**要点「应用」并试打**，运行 `xmake personal-build --compile-only`。它会把设置中心、同架构的部署器和 librime 放到同一构建目录，无需手动复制。然后用上面的隔离工作区命令启动；不要指向日用用户目录。
 
 日用安装读取同目录的 `data` 和小狼毫用户目录，应用时调用同目录的 `WeaselDeployer.exe /deploy`。隔离验收使用 `/workspace` 时只调用 `/deploy-to`。
 
-`test/TestWeaselSettings.ps1 -Platform x64` 和 `-Platform Win32` 用同架构的部署器、librime 1.18.0 验证迁移、词表、上下文调频和编译后的外观。`test/TestWeaselSettingsGui.ps1` 驱动设置窗口，验证取消、拒绝迁移及确认迁移后的真实部署，截图在脚本打印的隔离目录中。脚本还会验证筛选后编辑和移除、重开后读取已保存的词条，以及取消后词库原文不变。
+`xmake personal-test --suite=settings`（32 位加 `--arch=x86`）用同架构的部署器、librime 1.18.0 验证迁移、词表、上下文调频和编译后的外观。`xmake personal-test --suite=gui` 驱动设置窗口，验证取消、拒绝迁移及确认迁移后的真实部署，截图在脚本打印的隔离目录中。脚本还会验证筛选后编辑和移除、重开后读取已保存的词条，以及取消后词库原文不变。
 
 部署失败时草稿保留，窗口显示失败原因并提供「重试」。设置中心会尝试还原本次写入的源配置；方案、外观编译或服务重连失败时，部署器可能已部分更新缓存。隔离模式的部署日志位于用户目录的 `logs`。
 
@@ -61,6 +48,6 @@ msbuild weasel.sln /t:WeaselSettings /p:Configuration=Release /p:Platform=Win32
 
 试打读取已部署的万象方案和编译词表，使用独立的 Rime 会话和小狼毫正式候选窗口。会话不读取或写入日常 UserDB，临时学习不带回日常输入。切页、关闭或开始应用时结束会话并清空上屏结果。试打不会把文字发送到其他程序。
 
-在可交互的 Windows 桌面上运行 `test/TestWeaselSettingsGui.ps1 -Trial`，可在新隔离目录验收小鹤、编辑后的固定短语、第二页选词、改肤和长短语上屏。如需整窗截图，构建时加上 `/p:WeaselTrialCapture=true`，运行脚本时再加 `-TrialCapture`。截图保留实际像素尺寸，日志中的 DPI 192 对应 200% 缩放。
+在可交互的 Windows 桌面上运行 `xmake personal-test --suite=gui --trial`，可在新隔离目录验收小鹤、编辑后的固定短语、第二页选词、改肤和长短语上屏。如需整窗截图，先运行 `xmake f --personal=y --trial_capture=y` 和 `xmake build WeaselSettings`，再运行 `xmake personal-test --suite=gui --trial-capture`。截图保留实际像素尺寸，日志中的 DPI 192 对应 200% 缩放。
 
 YAML 编辑使用静态编入的 [LibYAML 0.2.5](https://github.com/yaml/libyaml/releases/tag/0.2.5) 定位语法节点，保留未修改片段的原文。许可证位于 `vendor/libyaml/License`。

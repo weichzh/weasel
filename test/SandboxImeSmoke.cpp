@@ -1,7 +1,11 @@
 // Run only in a disposable Windows Sandbox after installing the personal
 // package and applying the Xiaohe layout. Exercise a real TSF RichEdit client.
+#ifndef UNICODE
 #define UNICODE
+#endif
+#ifndef _UNICODE
 #define _UNICODE
+#endif
 #include <windows.h>
 #include <msctf.h>
 #include <richedit.h>

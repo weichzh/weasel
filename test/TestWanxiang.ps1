@@ -1,8 +1,11 @@
 [CmdletBinding()]
-param()
+param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64')
 
 $ErrorActionPreference = 'Stop'
-$repo = (Resolve-Path "$PSScriptRoot/..").Path
+. "$PSScriptRoot/PersonalTestBuild.ps1"
+$repo = $testRepo
+$probe = Build-TestProbe $Platform 'WanxiangProbe'
+$rime = Get-TestRime $Platform
 $shared = & "$repo/tools/wanxiang/Prepare.ps1" -Offline
 $run = (New-Item -ItemType Directory "$repo/build/wanxiang/verify-$([guid]::NewGuid().ToString('N'))").FullName
 $user = "$run/user"
@@ -65,21 +68,10 @@ if (Test-Path "$installed/data") { throw 'Invalid sidecar should abort before wr
 Copy-Item -LiteralPath "$shared/wanxiang-lts-zh-hans.gram" -Destination $run
 Install-TestData 0
 
-$vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
-$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $vs) { throw 'Visual Studio x64 C++ build tools not found' }
-Push-Location $repo
-try {
-    cmd.exe /c ('call "{0}\VC\Auxiliary\Build\vcvars64.bat" && cl /nologo /EHsc /std:c++17 /utf-8 /Iinclude /Fo"{1}\probe.obj" /Fe"{1}\probe.exe" test\WanxiangProbe.cpp' -f $vs, $run)
-    if ($LASTEXITCODE) { throw 'Probe compilation failed' }
-} finally {
-    Pop-Location
-}
-
 if (Get-ChildItem -LiteralPath $emptyUser -Filter '*.custom.yaml') {
     throw 'Switch test must begin without user patches'
 }
-& "$run/probe.exe" "$repo/output/rime.dll" "$installed/data" $emptyUser "$emptyUser/build" "$run/switch" switch
+& $probe $rime "$installed/data" $emptyUser "$emptyUser/build" "$run/switch" switch
 if ($LASTEXITCODE) { throw 'First-run upstream /flypy failed' }
 $templates = @(Get-ChildItem -LiteralPath "$installed/data/custom" -Filter '*.custom.yaml')
 if ($templates.Count -ne 5) { throw 'NSIS must install five layout templates' }
@@ -92,7 +84,7 @@ foreach ($template in $templates) {
 if (-not (Select-String -LiteralPath "$emptyUser/wanxiang.custom.yaml" -SimpleMatch 'wanxiang_algebra:/base/小鹤双拼')) {
     throw 'Generated main patch did not select Xiaohe'
 }
-& "$run/probe.exe" "$repo/output/rime.dll" "$installed/data" $emptyUser "$emptyUser/build" "$run/layout" layout
+& $probe $rime "$installed/data" $emptyUser "$emptyUser/build" "$run/layout" layout
 if ($LASTEXITCODE) { throw 'Generated /flypy patches did not deploy' }
 
 $expectedCount = 1
@@ -108,7 +100,7 @@ foreach ($pass in 'first', 'redeploy') {
             throw 'Personal update did not preserve the original patch backup'
         }
     }
-    & "$run/probe.exe" "$repo/output/rime.dll" "$installed/data" $user $staging "$run/$pass"
+    & $probe $rime "$installed/data" $user $staging "$run/$pass"
     if ($LASTEXITCODE) { throw "Rime probe failed: $pass" }
     $info = Get-ChildItem "$run/$pass" -Filter '*.INFO.log'
     $installedGram = "$installed\data\wanxiang-lts-zh-hans.gram"

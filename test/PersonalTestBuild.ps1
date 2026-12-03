@@ -1,0 +1,53 @@
+# Resolve build inputs without consulting the legacy output tree or PATH.
+$testRepo = (Resolve-Path "$PSScriptRoot/..").Path
+
+function Get-TestArch([string]$Platform) {
+    if ($Platform -eq 'Win32') { return 'x86' }
+    return $Platform.ToLowerInvariant()
+}
+
+function Get-TestFile([string]$Path) {
+    if (!(Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Missing test input: $Path"
+    }
+    return (Get-Item -LiteralPath $Path).FullName
+}
+
+function Get-TestBinary([string]$Platform, [string]$Name) {
+    $arch = Get-TestArch $Platform
+    return Get-TestFile "$testRepo/build/windows/$arch/release/$Name"
+}
+
+function Build-TestProbe([string]$Platform, [string]$Target) {
+    $arch = Get-TestArch $Platform
+    $previous = $env:XMAKE_CONFIGDIR
+    Push-Location $testRepo
+    try {
+        $env:XMAKE_CONFIGDIR = "$testRepo/build/config/test-$arch"
+        & xmake f -p windows -a $arch -m release | Out-Host
+        if ($LASTEXITCODE) { throw "Could not configure $arch tests." }
+        & xmake build $Target | Out-Host
+        if ($LASTEXITCODE) { throw "Could not build $Target." }
+    } finally {
+        $env:XMAKE_CONFIGDIR = $previous
+        Pop-Location
+    }
+    return Get-TestBinary $Platform "$Target.exe"
+}
+
+function Get-TestRime([string]$Platform) {
+    $arch = Get-TestArch $Platform
+    $release = ([xml](Get-Content -Raw -LiteralPath "$testRepo/PersonalRelease.props")).Project.PropertyGroup
+    return Get-TestFile "$testRepo/build/sdk/$($release.LibrimeVersion)/$arch/dist/lib/rime.dll"
+}
+
+function New-TestProgram([string]$Run, [string]$Platform, [switch]$Settings) {
+    $deployer = Get-TestBinary $Platform 'WeaselDeployer.exe'
+    $rime = Get-TestBinary $Platform 'rime.dll'
+    $inputs = @($deployer, $rime)
+    if ($Settings) { $inputs += Get-TestBinary $Platform 'WeaselSettings.exe' }
+    # The app and deployer load rime.dll from their own directory.
+    $program = (New-Item -ItemType Directory "$Run/program").FullName
+    Copy-Item -LiteralPath $inputs -Destination $program
+    return $program
+}

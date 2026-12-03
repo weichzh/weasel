@@ -1,13 +1,12 @@
 [CmdletBinding()]
-param([ValidateSet('x64','Win32')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split)
+param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split)
 if ($Split) { $Trial = $true }
 $ErrorActionPreference = 'Stop'
-$root = (Resolve-Path "$PSScriptRoot/..").Path
-$run = (New-Item -ItemType Directory "$root/build/wanxiang/settings-ui-$([Guid]::NewGuid().ToString('N'))").FullName
-$shared = & "$root/tools/wanxiang/Prepare.ps1" -Offline
-$output = if ($Platform -eq 'x64') { "$root/output" } else { "$root/output/Win32" }
-$exe = "$output/WeaselSettings.exe"
-if (!(Test-Path $exe)) { throw 'Build WeaselSettings in the requested architecture first' }
+. "$PSScriptRoot/PersonalTestBuild.ps1"
+$run = (New-Item -ItemType Directory "$testRepo/build/wanxiang/settings-ui-$([Guid]::NewGuid().ToString('N'))").FullName
+$shared = & "$testRepo/tools/wanxiang/Prepare.ps1" -Offline
+$program = New-TestProgram $run $Platform -Settings
+$exe = "$program/WeaselSettings.exe"
 
 Add-Type @"
 using System;
@@ -166,7 +165,7 @@ function Type-Keys([string] $Keys) {
 function Capture-Trial([string] $Name, [int] $Id) {
     if (!$TrialCapture) { return }
     if ([SettingsGuiTest]::SendMessageW($hwnd, 0x8003, [IntPtr]$Id, [IntPtr]::Zero) -ne 1) {
-        throw 'Cannot capture trial frame; build WeaselSettings with /p:WeaselTrialCapture=true'
+        throw 'Cannot capture trial frame; use an Xmake WeaselSettings build with WEASEL_TRIAL_CAPTURE enabled'
     }
     $bitmap = [Drawing.Bitmap]::new("$run/trial-frame-$Id.bmp")
     try {

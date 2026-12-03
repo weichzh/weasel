@@ -38,22 +38,26 @@ xmake build WeaselSettings
 
 在 x64 电脑上默认生成 `build/windows/x64/release/WeaselSettings.exe`。改一个按钮后再运行同一条命令即可。编译不需要准备 Boost、librime DLL 或万象模型，也不会安装或停止输入法。[隔离预览与试打](WeaselSettings/README.md#构建与验收)另行启动。
 
-**要生成完整离线安装包**，继续使用 PowerShell 7、v143 工具集和 NSIS 3：
+**构建个人版安装包**，需要 v143 C++ 工具集和 ATL、Windows SDK、PowerShell 7、NSIS 3。在仓库根目录运行：
 
 ```powershell
-.\build-personal.ps1                # 编译 x64 和 x86，生成离线套件
-.\build-personal.ps1 -Offline       # 已有依赖缓存时，无需访问网络
-.\build-personal.ps1 -CompileOnly   # 只编译程序
-.\build-personal.ps1 -DataOnly      # 只打万象资源包，不调用 C++ 工具链
+xmake personal-build                 # 编译 x86、x64，制作离线套件
+xmake personal-build --offline       # 只用本地依赖和万象资源缓存
+xmake personal-build --compile-only  # 只编译程序，不准备万象数据
+xmake personal-build --data-only     # 只打资源更新包，不编译程序
 ```
 
-产物在 `output/archives`。构建直接使用预编译的 librime 1.18.0，不需要重编引擎。
+安装包、独立资源更新包和配套模型位于 `output/archives`。程序分别位于 `build/windows/x64/release` 和 `build/windows/x86/release`。构建使用预编译的 librime，不需要编译引擎。
 
-想先试设置而不安装，在仓库根目录运行以下两行。「应用」只会部署到指定的测试目录；不要把它指向自己的 Rime 用户目录。
+第一次构建会下载 Boost 1.84.0 和两个架构的 librime SDK，并在本机编译 Boost。要在断网电脑冷启动，可把 `boost_1_84_0.7z`、`rime-1.18.0-Windows-msvc-x86.7z` 和 `rime-1.18.0-Windows-msvc-x64.7z` 放到 `deps/`，把万象 Base 压缩包 `rime-wanxiang-base.zip` 和模型放到 `build/wanxiang/cache/`，再运行 `xmake personal-build --offline`。
+
+构建完成后，用 `xmake personal-test --suite=versions` 核对两种架构和两个安装包的版本；用 `xmake personal-test --suite=settings` 在隔离目录验证设置应用和部署。
+
+想先试设置而不安装，可在完成构建后启动隔离工作区。「应用」只会部署到指定的测试目录；不要把它指向自己的 Rime 用户目录。
 
 ```powershell
-$data = & .\tools\wanxiang\Prepare.ps1
-.\output\WeaselSettings.exe /first-run /workspace "$data" "$PWD\build\my-trial"
+$data = & .\tools\wanxiang\Prepare.ps1 -Offline
+.\build\windows\x64\release\WeaselSettings.exe /first-run /workspace "$data" "$PWD\build\my-trial"
 ```
 
 配置来自 [amzxyz 等维护的万象 Base v18.2.1](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.2.1)。[万象拼音语法模型](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS) 作者为 amzxyz。资源版本、署名和再分发说明随数据放在 `data/wanxiang-attribution.txt`；资源准备与隔离测试见[资源指南](tools/wanxiang/README.md)。

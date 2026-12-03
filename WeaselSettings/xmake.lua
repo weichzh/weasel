@@ -2,7 +2,10 @@ target("WeaselSettings")
   set_kind("binary")
   set_default(false)
   set_languages("c++20")
-  add_rules("personal.release")
+  add_rules("personal.release", "settings.rime_header")
+  if has_config("trial_capture") then
+    add_defines("WEASEL_TRIAL_CAPTURE")
+  end
   add_deps("WeaselUI")
 
   add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "YAML_DECLARE_STATIC")

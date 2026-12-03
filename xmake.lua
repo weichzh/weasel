@@ -2,6 +2,19 @@ set_project("weasel")
 
 set_xmakever("2.9.4")
 set_defaultmode("release")
+
+option("personal")
+  set_default(false)
+  set_showmenu(true)
+  set_description("Build the Windows personal edition")
+option_end()
+
+option("trial_capture")
+  set_default(false)
+  set_showmenu(true)
+  set_description("Enable trial screenshots in WeaselSettings")
+option_end()
+
 set_languages("c++17")
 set_runtimes("MT")  -- 设置运行时库为静态链接，避免/MD与/MT冲突
 add_defines("UNICODE", "_UNICODE")
@@ -18,18 +31,24 @@ add_includedirs("$(projectdir)/include", "$(projectdir)/include/wtl")
 add_cxflags("/utf-8")
 add_cxxflags("/EHsc")
 
--- IPC still uses the Boost installation supplied to the legacy build.
-local boost_root = os.getenv("BOOST_ROOT")
-if boost_root then
-  add_includedirs(boost_root)
-  add_linkdirs(path.join(boost_root, "stage", "lib"))
-end
+includes("tools/xmake/deps.lua")
 
--- Xmake's MSVC toolchain supplies the Windows SDK and ATL include/lib paths.
-if is_arch("x64") then
-  add_linkdirs("$(projectdir)/lib64")
-elseif is_arch("x86") then
-  add_linkdirs("$(projectdir)/lib")
+if has_config("personal") then
+  set_toolchains("personal.v143")
+else
+  -- IPC still uses the Boost installation supplied to the legacy build.
+  local boost_root = os.getenv("BOOST_ROOT")
+  if boost_root then
+    add_includedirs(boost_root)
+    add_linkdirs(path.join(boost_root, "stage", "lib"))
+  end
+
+  -- Xmake's MSVC toolchain supplies the Windows SDK and ATL include/lib paths.
+  if is_arch("x64") then
+    add_linkdirs("$(projectdir)/lib64")
+  elseif is_arch("x86") then
+    add_linkdirs("$(projectdir)/lib")
+  end
 end
 
 add_links("atls", "shell32", "advapi32", "gdi32", "user32", "uuid", "ole32")
@@ -44,6 +63,18 @@ if is_arch("x86") then
   includes("WeaselSetup")
 end
 
+if has_config("personal") then
+  target("personal-programs")
+    set_kind("phony")
+    add_deps("WeaselSettings", "WeaselTSF", "WeaselDeployer", "WeaselServer")
+    if is_arch("x86") then
+      add_deps("WeaselSetup")
+    end
+  target_end()
+end
+
+includes("tools/xmake/package.lua", "tools/xmake/tests.lua")
+
 if is_mode("debug") then
   includes("test/TestWeaselIPC")
   includes("test/TestResponseParser")
@@ -53,25 +84,30 @@ else
   add_ldflags("/LTCG", "/INCREMENTAL:NO", {force = true})
 end
 
--- The personal binaries use the same version and librime SDK as MSBuild.
+-- The personal binaries use the same version as MSBuild.
 rule("personal.release")
   on_load(function(target)
     local props = io.readfile(path.join(os.projectdir(), "PersonalRelease.props"))
     local version = assert(props:match("<PersonalVersion>(%d+%.%d+%.%d+)</PersonalVersion>"),
                            "Missing PersonalVersion in PersonalRelease.props")
-    local rime = assert(props:match("<LibrimeVersion>([%d.]+)</LibrimeVersion>"),
-                        "Missing LibrimeVersion in PersonalRelease.props")
     target:add("defines", "WEASEL_PERSONAL", "WEASEL_PERSONAL_VERSION=" .. version,
                "WEASEL_PERSONAL_FILE_VERSION=" .. version .. ".0",
                "WEASEL_PERSONAL_FIXED_VERSION=" .. version:gsub("%.", ",") .. ",0")
+  end)
+rule_end()
 
-    -- The legacy build stages its own rime_api.h in include/. Prefer the pinned SDK.
+-- Settings uses the pinned header declarations, but loads librime at runtime.
+rule("settings.rime_header")
+  on_load(function(target)
+    local props = io.readfile(path.join(os.projectdir(), "PersonalRelease.props"))
+    local rime = assert(props:match("<LibrimeVersion>([%d.]+)</LibrimeVersion>"),
+                        "Missing LibrimeVersion in PersonalRelease.props")
     local sdk = path.join(os.projectdir(), "third_party", "librime", rime, "include")
     target:set("includedirs", table.join(sdk, target:get("includedirs")))
-    target:data_set("personal.rime_header", path.join(sdk, "rime_api.h"))
+    target:data_set("settings.rime_header", path.join(sdk, "rime_api.h"))
   end)
   before_build(function(target)
-    local header = target:data("personal.rime_header")
+    local header = target:data("settings.rime_header")
     assert(os.isfile(header), "Cannot build %s: missing SDK header %s", target:name(), header)
   end)
 rule_end()

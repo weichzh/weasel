@@ -49,7 +49,7 @@ patch:
 
 ```powershell
 & .\tools\wanxiang\Prepare.ps1
-& .\test\TestWanxiang.ps1
+xmake personal-test --suite=wanxiang
 ```
 
-需要本地 NSIS、Visual Studio x64 工具链和预编译的 `output/rime.dll`。测试在一个无补丁的用户目录检查上游 `/flypy` 生成文件，并重新部署验证小鹤键位和 Base 的 6 候选满页；另用独立用户目录测试自定义 4 候选满页、短语和学习库。用户目录、部署产物和日志都留在打印出的 `build/wanxiang/verify-*`，不启动安装版程序或输入法服务。
+需要本地 NSIS、C++ 工具链和已准备的 librime SDK；用 `xmake personal-deps` 准备依赖。测试在一个无补丁的用户目录检查上游 `/flypy` 生成文件，并重新部署验证小鹤键位和 Base 的 6 候选满页；另用独立用户目录测试自定义 4 候选满页、短语和学习库。用户目录、部署产物和日志都留在打印出的 `build/wanxiang/verify-*`，不启动安装版程序或输入法服务。

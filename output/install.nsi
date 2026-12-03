@@ -246,6 +246,16 @@ FunctionEnd
 InstallDirRegKey HKLM "Software\Rime\Weasel" "InstallDir"
 
 ; The stuff to install
+!ifdef PERSONAL_BIN64
+!define FRONT64 "${PERSONAL_BIN64}\"
+!define FRONT32 "${PERSONAL_BIN32}\"
+!define SETUPDIR "${PERSONAL_BIN32}\"
+!else
+!define FRONT64 ""
+!define FRONT32 "Win32\"
+!define SETUPDIR ""
+!endif
+
 !macro FrontendFiles prefix
   File "${prefix}WeaselDeployer.exe"
   File "${prefix}WeaselServer.exe"
@@ -329,9 +339,9 @@ program_files:
 !endif
   File "start_service.bat"
   File "stop_service.bat"
-  File "weasel.dll"
+  File "${SETUPDIR}weasel.dll"
   ${If} ${RunningX64}
-    File "weaselx64.dll"
+    File "${FRONT64}weaselx64.dll"
   ${EndIf}
 !ifndef WEASEL_PERSONAL_DATA
   ${If} ${IsNativeARM64}
@@ -343,23 +353,23 @@ program_files:
   ; install x64 build for NativeARM64_WINDOWS11 and NativeAMD64_WINDOWS11
   ${If} ${AtLeastWin11} ; Windows 11 and above
     ${If} ${IsNativeARM64}
-      !insertmacro FrontendFiles ""
+      !insertmacro FrontendFiles "${FRONT64}"
     ${ElseIf} ${IsNativeAMD64}
-      !insertmacro FrontendFiles ""
+      !insertmacro FrontendFiles "${FRONT64}"
     ${Else}
-      !insertmacro FrontendFiles "Win32\"
+      !insertmacro FrontendFiles "${FRONT32}"
     ${Endif}
   ; install x64 build for NativeAMD64_BELLOW_WINDOWS11
   ${Else} ; Windows 10 or bellow
     ${If} ${IsNativeAMD64}
-      !insertmacro FrontendFiles ""
+      !insertmacro FrontendFiles "${FRONT64}"
     ${Else}
-      !insertmacro FrontendFiles "Win32\"
+      !insertmacro FrontendFiles "${FRONT32}"
     ${Endif}
   ${Endif}
 
-  File "WeaselSetup.exe"
-  File "WeaselLanguageProfile.ps1"
+  File "${SETUPDIR}WeaselSetup.exe"
+  File "${SETUPDIR}WeaselLanguageProfile.ps1"
   ; shared data files
 !ifdef WEASEL_PERSONAL_DATA
   !insertmacro InstallWanxiangShared
