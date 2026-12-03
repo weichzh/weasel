@@ -113,7 +113,7 @@ enum Id {
   OnlyCustom,
   GoSetting,
   NewApp,
-  SettingDetails,
+  DetailEmpty,
   UnstageValue,
   ViewEffective,
   AppName = 211,
@@ -121,7 +121,12 @@ enum Id {
   SourceTextBox,
   SourceHint,
   InsertPatch,
-  SourceSaveHint
+  SourceSaveHint,
+  DetailOverride = 231,
+  DetailPending,
+  DetailEffective,
+  DetailScope,
+  DetailFile
 };
 
 struct Element {
@@ -241,6 +246,72 @@ class Window {
     return text;
   }
 
+  RECT SearchBounds() const {
+    // Share the navigation row edges and align the icon with the title.
+    return {Px(10), Px(69), Px(kRailWidth - 10), Px(99)};
+  }
+
+  RECT SearchEditBounds() const {
+    auto bounds = SearchBounds();
+    bounds.left += Px(28);
+    bounds.right -= Px(7);
+    if (!GetWindowTextLengthW(query_))
+      bounds.right -= Px(40);
+    const HDC dc = GetDC(query_);
+    const auto oldFont = SelectObject(dc, font_);
+    TEXTMETRICW metrics{};
+    GetTextMetricsW(dc, &metrics);
+    SelectObject(dc, oldFont);
+    ReleaseDC(query_, dc);
+    bounds.top += (bounds.bottom - bounds.top - metrics.tmHeight) / 2;
+    bounds.bottom = bounds.top + metrics.tmHeight;
+    return bounds;
+  }
+
+  void DrawSearch(HDC dc) const {
+    const auto box = SearchBounds();
+    const bool hc = theme::HighContrast();
+    const bool enabled = IsWindowEnabled(query_);
+    const bool focused = enabled && GetFocus() == query_;
+    const auto outline =
+        hc ? GetSysColor(enabled ? COLOR_WINDOWTEXT : COLOR_GRAYTEXT)
+           : RGB(171, 188, 178);
+    const auto ink =
+        hc ? outline : enabled ? RGB(68, 88, 77) : RGB(116, 127, 121);
+    const int saved = SaveDC(dc);
+    SelectObject(dc, GetStockObject(DC_BRUSH));
+    SelectObject(dc, GetStockObject(DC_PEN));
+    SetDCBrushColor(dc, hc ? GetSysColor(COLOR_WINDOW) : RGB(255, 255, 255));
+    SetDCPenColor(dc, outline);
+    RoundRect(dc, box.left, box.top, box.right, box.bottom, Px(10), Px(10));
+
+    const int x = box.left + Px(7);
+    const int y = box.top + (box.bottom - box.top - Px(14)) / 2;
+    const auto pen = CreatePen(PS_SOLID, Px(1), ink);
+    SelectObject(dc, pen);
+    SelectObject(dc, GetStockObject(NULL_BRUSH));
+    Ellipse(dc, x, y, x + Px(11), y + Px(11));
+    MoveToEx(dc, x + Px(9), y + Px(9), nullptr);
+    LineTo(dc, x + Px(14), y + Px(14));
+
+    if (!focused && !GetWindowTextLengthW(query_)) {
+      RECT hint = box;
+      hint.right -= Px(8);
+      SelectObject(dc, hintFont_);
+      SetBkMode(dc, TRANSPARENT);
+      SetTextColor(dc, hc ? ink : RGB(91, 107, 98));
+      DrawTextW(dc, L"Ctrl+F", -1, &hint, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    }
+    if (focused) {
+      RECT line{box.left + Px(4), box.bottom - Px(3),
+                box.right - Px(4), box.bottom - 1};
+      SetDCBrushColor(dc, hc ? GetSysColor(COLOR_HIGHLIGHT) : RGB(28, 108, 75));
+      FillRect(dc, &line, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    }
+    RestoreDC(dc, saved);
+    DeleteObject(pen);
+  }
+
   static LRESULT CALLBACK SearchProc(HWND h,
                                      UINT message,
                                      WPARAM w,
@@ -248,6 +319,27 @@ class Window {
                                      UINT_PTR,
                                      DWORD_PTR data) {
     auto& self = *reinterpret_cast<Window*>(data);
+    if (h == self.query_) {
+      if (message == WM_IME_STARTCOMPOSITION)
+        self.queryComposing_ = true;
+      if (message == WM_IME_ENDCOMPOSITION || message == WM_KILLFOCUS)
+        self.queryComposing_ = false;
+      if (message == WM_SETFOCUS || message == WM_KILLFOCUS ||
+          message == WM_ENABLE) {
+        const auto result = DefSubclassProc(h, message, w, l);
+        const auto box = self.SearchBounds();
+        InvalidateRect(self.hwnd_, &box, FALSE);
+        return result;
+      }
+      if (self.queryComposing_ &&
+          (w == VK_RETURN || w == VK_ESCAPE || w == VK_DOWN)) {
+        // Let the native EDIT/IME handle candidate selection and dismissal.
+        if (message == WM_GETDLGCODE)
+          return DefSubclassProc(h, message, w, l) | DLGC_WANTMESSAGE;
+        if (message == WM_KEYDOWN)
+          return DefSubclassProc(h, message, w, l);
+      }
+    }
     try {
       if (message == WM_LBUTTONDOWN && self.page_ != 6)
         self.Page(6);
@@ -281,11 +373,11 @@ class Window {
   }
 
   void CreateSearch() {
-    query_ = Control(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
-                     Query, -1, 12, 69, 126, 32, false, false, 0);
+    query_ = Control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, Query, -1, 0,
+                     0, 0, 0);
     SetWindowSubclass(query_, SearchProc, 1, reinterpret_cast<DWORD_PTR>(this));
-    SendMessageW(query_, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(L"搜索  Ctrl+F"));
+    SendMessageW(query_, EM_SETCUEBANNER, FALSE,
+                 reinterpret_cast<LPARAM>(L"搜索设置"));
     Label(L"筛选范围", 6, 28, 119, 82);
     scope_ = Combo(Scope, 6, 114, 113, 283);
     Button(L"仅看文件覆盖", OnlyCustom, 6, 411, 113, 124, BS_AUTOCHECKBOX);
@@ -294,11 +386,20 @@ class Window {
         Control(L"LISTBOX", L"",
                 WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS |
                     LBS_NOINTEGRALHEIGHT,
-                Results, 6, 28, 153, 654, 170, true, true, WS_EX_CLIENTEDGE);
+                Results, 6, 28, 153, 654, 138, true, true, WS_EX_CLIENTEDGE);
     SetWindowSubclass(results_, SearchProc, 1,
                       reinterpret_cast<DWORD_PTR>(this));
-    details_ = Control(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, SettingDetails, 6,
-                       28, -229, 654, 89, true);
+    detailEmpty_ = Control(L"STATIC", L"没有匹配的设置。请换个关键词或放宽筛选范围。",
+                           SS_LEFT, DetailEmpty, 6, 28, -260, 654, 24, true);
+    constexpr std::array names{L"覆盖值", L"待应用", L"生效值", L"目标作用域",
+                               L"目标文件"};
+    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
+      const int y = -260 + i * 24;
+      detailLabels_[i] = Label(names[i], 6, 28, y, 84, 22);
+      detailValues_[i] = Control(L"EDIT", L"", WS_TABSTOP | ES_READONLY |
+                                ES_AUTOHSCROLL, DetailOverride + i, 6,
+                                116, y, 566, 22, true);
+    }
     scalar_ = Edit(ScalarValue, 6, 28, -133, 161, 4096);
     SendMessageW(scalar_, EM_SETCUEBANNER, TRUE,
                  reinterpret_cast<LPARAM>(L"输入覆盖值"));
@@ -423,7 +524,7 @@ class Window {
     auto line = Wide(value);
     std::ranges::replace(line, L'\r', L' ');
     std::ranges::replace(line, L'\n', L' ');
-    return line.size() > 64 ? line.substr(0, 64) + L"…" : line;
+    return line;
   }
 
   std::wstring PendingValue(const SettingEntry& e) const {
@@ -475,23 +576,21 @@ class Window {
     EnableWindow(GetDlgItem(hwnd_, StageValue), simple);
     EnableWindow(GetDlgItem(hwnd_, OpenSource), e && !busy_);
     EnableWindow(GetDlgItem(hwnd_, GoSetting), e && e->page >= 0 && !busy_);
-    std::wstring info = L"没有匹配的设置。请换个关键词或放宽筛选范围。";
+    std::array<std::wstring, 5> fields;
     std::wstring value;
     bool staged = false, removing = false;
     if (e) {
-      info =
-          L"正在编辑：" + e->scope + L"   →   " + e->file.wstring() + L"\r\n";
-      info += L"覆盖值：" + (e->custom       ? OneLine(*e->custom)
-                             : e->overridden ? L"见配置文件"
-                                             : L"无");
-      info += L"\r\n待应用：" + PendingValue(*e);
+      fields[0] = e->custom ? OneLine(*e->custom)
+                            : e->overridden ? L"见配置文件" : L"无";
+      fields[1] = PendingValue(*e);
       if (external_.contains(e->file))
-        info += L"   （文件已保存，待部署）";
-      info += L"\r\n生效值：" +
-              (e->effective  ? OneLine(*e->effective)
+        fields[1] += L"   （文件已保存，待部署）";
+      fields[2] = e->effective  ? OneLine(*e->effective)
                : !e->scalar  ? L"结构化设置"
                : e->fallback ? L"未部署 · 源默认值 " + OneLine(*e->fallback)
-                             : L"未找到已部署值");
+                             : L"未找到已部署值";
+      fields[3] = e->scope;
+      fields[4] = e->file.wstring();
       value = Wide(
           e->custom.value_or(e->effective.value_or(e->fallback.value_or(""))));
       if (const auto file = draft_.overrides.find(e->file);
@@ -521,7 +620,13 @@ class Window {
     EnableWindow(view, e && !e->scalar && !busy_ &&
                            fs::is_regular_file(workspace_.user / L"build" /
                                                SourceFile(*e)));
-    SetWindowTextW(details_, info.c_str());
+    ShowWindow(detailEmpty_, page_ == 6 && !e ? SW_SHOWNA : SW_HIDE);
+    for (size_t i = 0; i < fields.size(); ++i) {
+      SetWindowTextW(detailValues_[i], fields[i].c_str());
+      const int show = page_ == 6 && e ? SW_SHOWNA : SW_HIDE;
+      ShowWindow(detailLabels_[i], show);
+      ShowWindow(detailValues_[i], show);
+    }
     SetWindowTextW(scalar_, value.c_str());
     SendMessageW(scalar_, EM_SETMODIFY, FALSE, 0);
   }
@@ -1582,7 +1687,8 @@ class Window {
         SendMessageW(element.hwnd, CB_SETITEMHEIGHT, -1, Px(26));
       if (!wcscmp(klass, L"Edit"))
         SendMessageW(element.hwnd, EM_SETMARGINS,
-                     EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(Px(6), Px(6)));
+                     EC_LEFTMARGIN | EC_RIGHTMARGIN,
+                     element.hwnd == query_ ? 0 : MAKELPARAM(Px(6), Px(6)));
     }
     SendMessageW(tabs_, LB_SETITEMHEIGHT, 0, Px(40));
     SendMessageW(results_, LB_SETITEMHEIGHT, 0, Px(26));
@@ -1601,8 +1707,16 @@ class Window {
     const int extraY = client.bottom - Px(kLayoutHeight);
     auto positions = BeginDeferWindowPos(static_cast<int>(elements_.size()));
     for (const auto& e : elements_) {
-      const bool rail = e.hwnd == tabs_ || e.hwnd == query_ ||
-                        e.hwnd == brand_ || e.hwnd == diagnostics_;
+      if (e.hwnd == query_) {
+        const auto edit = SearchEditBounds();
+        positions = DeferWindowPos(positions, e.hwnd, nullptr, edit.left,
+                                   edit.top, edit.right - edit.left,
+                                   edit.bottom - edit.top,
+                                   SWP_NOZORDER | SWP_NOACTIVATE);
+        continue;
+      }
+      const bool rail =
+          e.hwnd == tabs_ || e.hwnd == brand_ || e.hwnd == diagnostics_;
       const int x =
           e.x < 0 ? client.right + Px(e.x) : Px(e.x + (rail ? 0 : kRailWidth));
       const int y =
@@ -1907,7 +2021,13 @@ class Window {
     const bool primary = item.hwndItem == apply_;
     const bool disabled = (item.itemState & ODS_DISABLED) != 0;
     if (!list && !segment && (!primary || disabled)) {
+      const bool quietDetail = mainButton &&
+          (item.CtlID == RemoveValue || item.CtlID == UnstageValue ||
+           item.CtlID == GoSetting || item.CtlID == ViewEffective ||
+           item.CtlID == OpenSource);
       if (item.hwndItem == diagnostics_)
+        theme::DrawSecondary(item, true, RGB(241, 245, 242));
+      else if (quietDetail)
         theme::DrawSecondary(item, true);
       else
         DrawSecondaryAction(item);
@@ -2022,6 +2142,17 @@ class Window {
         Size();
         InvalidateRect(hwnd_, nullptr, TRUE);
         return 0;
+      case WM_LBUTTONDOWN: {
+        const auto box = SearchBounds();
+        const POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        if (query_ && IsWindowEnabled(query_) && PtInRect(&box, point)) {
+          if (page_ != 6)
+            Page(6);
+          SetFocus(query_);
+          return 0;
+        }
+        break;
+      }
       case WM_PAINT: {
         PAINTSTRUCT paint{};
         const HDC dc = BeginPaint(hwnd_, &paint);
@@ -2030,6 +2161,8 @@ class Window {
         RECT rule{Px(kRailWidth + 14), bounds.bottom - Px(86),
                   bounds.right - Px(14), bounds.bottom - Px(86) + 1};
         FillRect(dc, &rule, GetSysColorBrush(COLOR_3DLIGHT));
+        if (query_)
+          DrawSearch(dc);
         EndPaint(hwnd_, &paint);
         return 0;
       }
@@ -2047,9 +2180,19 @@ class Window {
         RedrawWindow(hwnd_, nullptr, nullptr,
                      RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         break;
+      case WM_CTLCOLOREDIT:
       case WM_CTLCOLORSTATIC: {
         const HDC dc = reinterpret_cast<HDC>(wp);
         const auto child = reinterpret_cast<HWND>(lp);
+        if (child == query_) {
+          const bool hc = theme::HighContrast();
+          SetBkColor(dc, hc ? GetSysColor(COLOR_WINDOW) : RGB(255, 255, 255));
+          SetTextColor(dc, hc ? GetSysColor(COLOR_WINDOWTEXT) : RGB(34, 43, 40));
+          return reinterpret_cast<LRESULT>(
+              hc ? GetSysColorBrush(COLOR_WINDOW) : paper_);
+        }
+        if (message == WM_CTLCOLOREDIT)
+          break;
         if (child == trialInput_ || child == trialOutput_)
           break;
         SetBkMode(dc, TRANSPARENT);
@@ -2092,6 +2235,11 @@ class Window {
             break;
           case Query:
             if (HIWORD(wp) == EN_CHANGE) {
+              const auto edit = SearchEditBounds();
+              SetWindowPos(query_, nullptr, edit.left, edit.top, edit.right - edit.left,
+                           edit.bottom - edit.top, SWP_NOZORDER | SWP_NOACTIVATE);
+              const auto box = SearchBounds();
+              InvalidateRect(hwnd_, &box, FALSE);
               if (page_ != 6)
                 Page(6);
               Filter();
@@ -2392,7 +2540,9 @@ class Window {
     return DefWindowProcW(hwnd_, message, wp, lp);
   }
 
-  HWND query_{}, scope_{}, results_{}, scalar_{}, details_{};
+  bool queryComposing_{};
+  HWND query_{}, scope_{}, results_{}, scalar_{}, detailEmpty_{};
+  std::array<HWND, 5> detailLabels_{}, detailValues_{};
   std::vector<SettingEntry> entries_;
   std::vector<size_t> visible_;
   std::map<fs::path, std::optional<std::string>> external_;

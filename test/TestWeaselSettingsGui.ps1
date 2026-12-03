@@ -268,17 +268,27 @@ function Add-Word([string] $Name, [string] $Code, [string] $Weight, [int] $Expec
     Wait-Until { (Word-Count) -eq $ExpectedCount } "Could not add $Name"
 }
 
+function Set-MinimumSize {
+    $old = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
+    try {
+        $frame = Bounds $hwnd
+        $client = [SettingsGuiTest]::ClientBounds($hwnd)
+        $scale = [SettingsGuiTest]::GetDpiForWindow($hwnd) / 96
+        $width = [int](860 * $scale) + $frame.Right - $frame.Left - $client.Right + $client.Left
+        $height = [int](490 * $scale) + $frame.Bottom - $frame.Top - $client.Bottom + $client.Top
+        if (![SettingsGuiTest]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $width, $height, 0x16)) {
+            throw 'Cannot size settings to the minimum client area'
+        }
+    } finally {
+        [void][SettingsGuiTest]::SetThreadDpiAwarenessContext($old)
+    }
+}
+
 function Capture-MinimumWords {
     $dpi = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $old = Bounds $hwnd
     try {
-        $client = [SettingsGuiTest]::ClientBounds($hwnd)
-        $scale = [SettingsGuiTest]::GetDpiForWindow($hwnd) / 96
-        $width = $old.Right - $old.Left - ($client.Right - $client.Left) + [int](860 * $scale)
-        $height = $old.Bottom - $old.Top - ($client.Bottom - $client.Top) + [int](490 * $scale)
-        if (![SettingsGuiTest]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $width, $height, 0x16)) {
-            throw 'Cannot size the settings window to its minimum'
-        }
+        Set-MinimumSize
         $list = Bounds (Item 107)
         $toolbar = Bounds (Item 118)
         $apply = Bounds (Item 1)
@@ -320,9 +330,22 @@ speller:
     $p = Open-Settings $profile -Daily -Data $generic
     try {
         $hwnd = $p.MainWindowHandle
-        $details = Item 147
+        $override = Item 231
+        $pending = Item 232
+        $effective = Item 233
+        $scopeName = Item 234
+        $targetFile = Item 235
+        Set-MinimumSize
+        Capture 'search-idle'
+        Send $hwnd 0x8004 # Ctrl+F command
+        Wait-Until { [SettingsGuiTest]::Focus($p.Id, $hwnd) -eq (Item 137) } 'Search shortcut did not focus the query'
+        Capture 'search-focused'
+        Send (Item 137) 0x0100 0x28 # Down
+        if ([SettingsGuiTest]::Focus($p.Id, $hwnd) -ne (Item 139)) { throw 'Down did not focus search results' }
+        Send (Item 139) 0x0100 0x1b # Escape
+        if ([SettingsGuiTest]::Focus($p.Id, $hwnd) -ne (Item 100)) { throw 'Escape did not return to navigation' }
         Write-Text 137 '候选数 Rime 全局'
-        if ((Read-Text $details) -notmatch '正在编辑：Rime 全局.*default.custom.yaml') {
+        if ((Read-Text $scopeName) -cne 'Rime 全局' -or (Read-Text $targetFile) -cne 'default.custom.yaml') {
             throw 'Search did not combine keywords or identify the global target'
         }
         Send (Item 137) 0x0100 0x0d # Enter on the first search result
@@ -330,12 +353,12 @@ speller:
 
         Write-Text 137 'MENU/PAGE_SIZE'
         Choose-SettingsScope '方案 · probe_letters'
-        if ((Read-Text $details) -notmatch 'probe_letters.custom.yaml(?s:.*)覆盖值：6') {
+        if ((Read-Text $targetFile) -cne 'probe_letters.custom.yaml' -or (Read-Text $override) -cne '6') {
             throw 'Schema search did not distinguish the user override'
         }
         Write-Text 140 '8'
         Click (Item 141)
-        Wait-Until { (Read-Text $details) -match '待应用：8' } 'Schema scalar was not staged'
+        Wait-Until { (Read-Text $pending) -match '^8' } 'Schema scalar was not staged'
         if ((Get-Content -LiteralPath $scheme -Raw) -cne $schemeYaml) { throw 'Staging wrote the file early' }
         Capture 'search-scoped-draft'
 
@@ -370,14 +393,14 @@ speller:
         Click ([SettingsGuiTest]::GetDlgItem($dialog, 2))
         Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -eq 0 } 'Configuration editor did not close'
         Write-Text 137 'menu/page_size probe_letters'
-        if ((Read-Text $details) -notmatch '待应用：8.*文件已保存') { throw 'File save lost the existing draft or its deployment state' }
+        if ((Read-Text $pending) -notmatch '^8.*文件已保存') { throw 'File save lost the existing draft or its deployment state' }
 
         Click (Item 146)
         Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Missing new application dialog'
         $dialog = [SettingsGuiTest]::Dialog($p.Id)
         [void][SettingsGuiTest]::SendMessageW([SettingsGuiTest]::GetDlgItem($dialog, 211), 0x000c, [IntPtr]::Zero, 'Acceptance-Editor.exe')
         Click ([SettingsGuiTest]::GetDlgItem($dialog, 1))
-        Wait-Until { (Read-Text $details) -match 'acceptance-editor.exe(?s:.*)待应用：true' } 'New application rule was not scoped and staged'
+        Wait-Until { (Read-Text $scopeName) -match 'acceptance-editor\.exe' -and (Read-Text $pending) -ceq 'true' } 'New application rule was not scoped and staged'
         Start-Sleep -Milliseconds 250 # Let themed controls finish the activation transition.
         Capture 'search-new-application'
         if (Test-Path "$profile/weasel.custom.yaml") { throw 'New application rule wrote before Apply' }
@@ -396,7 +419,7 @@ speller:
         }
         Write-Text 137 'menu/page_size probe_letters'
         Choose-SettingsScope '所有作用域'
-        if ((Read-Text $details) -notmatch '生效值：8') { throw 'Search did not reload the deployed scalar value' }
+        if ((Read-Text $effective) -notmatch '^8') { throw 'Search did not reload the deployed scalar value' }
         Choose-SettingsScope '方案 · probe_letters'
         Write-Text 137 'page_size'
         Start-Sleep -Milliseconds 250 # Let themed controls finish the enabled-state transition.
@@ -431,11 +454,11 @@ speller:
         Write-Text 137 'menu/page_size probe_letters'
         Write-Text 140 '9'
         Click (Item 141)
-        Wait-Until { (Read-Text $details) -match '待应用：9' } 'Could not stage a second scalar change'
+        Wait-Until { (Read-Text $pending) -match '^9' } 'Could not stage a second scalar change'
         $externalScheme = (Get-Content -LiteralPath $scheme -Raw).Replace('"8"', '"7"')
         if ($externalScheme -notmatch '"7"') { throw 'Fixture did not change the overridden numeric value' }
         Set-Content -LiteralPath $scheme -Value $externalScheme -Encoding utf8 -NoNewline
-        Wait-Until { (Read-Text $details) -match '覆盖值：7(?s:.*)待应用：9' } 'External change hid the conflicting draft'
+        Wait-Until { (Read-Text $override) -ceq '7' -and (Read-Text $pending) -match '^9\s+（文件已保存，待部署）$' } 'External change hid the conflicting draft'
         Click (Item 1)
         Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Same-key conflict was not reported'
         $dialog = [SettingsGuiTest]::Dialog($p.Id)
@@ -445,19 +468,19 @@ speller:
         Capture 'search-conflict' $dialog
         [void][SettingsGuiTest]::PostMessageW($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
         Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -eq 0 } 'Conflict dialog did not close'
-        if ((Read-Text $details) -notmatch '待应用：9' -or (Get-Content -LiteralPath $scheme -Raw) -cne $externalScheme) {
+        if ((Read-Text $pending) -notmatch '^9' -or (Get-Content -LiteralPath $scheme -Raw) -cne $externalScheme) {
             throw 'Conflict changed the draft or overwrote the external edit'
         }
         Click (Item 148)
-        Wait-Until { (Read-Text $details) -match '待应用：—.*文件已保存' } 'Discarding this draft did not clear the conflicting edit'
+        Wait-Until { (Read-Text $pending) -match '^—.*文件已保存' } 'Discarding this draft did not clear the conflicting edit'
         Click (Item 1)
-        Wait-Until { (Read-Text $details) -match '生效值：7' } 'Could not deploy after resolving the conflict' 95
+        Wait-Until { (Read-Text $effective) -match '^7' } 'Could not deploy after resolving the conflict' 95
         Click (Item 142)
-        Wait-Until { (Read-Text $details) -match '待应用：移除覆盖' } 'Could not stage removal of the override'
+        Wait-Until { (Read-Text $pending) -match '^移除覆盖' } 'Could not stage removal of the override'
         Click (Item 1)
         Wait-Until {
             if ([SettingsGuiTest]::Dialog($p.Id) -ne 0) { throw 'Removing the scalar override failed' }
-            (Read-Text $details) -match '覆盖值：无' -and (Read-Text (Item 121)) -eq '已应用。'
+            (Read-Text $override) -ceq '无' -and (Read-Text (Item 121)) -eq '已应用。'
         } 'Removed override did not return to inheritance' 95
         if ((Get-Content -LiteralPath $scheme -Raw) -notmatch 'jjj/.*# 手写方案补丁') {
             throw 'Removal changed the unrelated rule or removed its handwritten comment'
@@ -481,11 +504,7 @@ $previousDpi = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
 try {
     $hwnd = $p.MainWindowHandle
     $dpi = [SettingsGuiTest]::GetDpiForWindow($hwnd)
-    $frame = Bounds $hwnd
-    $client = [SettingsGuiTest]::ClientBounds($hwnd)
-    $width = [int](860 * $dpi / 96) + $frame.Right - $frame.Left - $client.Right + $client.Left
-    $height = [int](490 * $dpi / 96) + $frame.Bottom - $frame.Top - $client.Bottom + $client.Top
-    [void][SettingsGuiTest]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $width, $height, 0x16)
+    Set-MinimumSize
     Write-Host "显示验收：$dpi DPI，最小客户区 860 × 490 DIP"
     Capture 'schemes-minimum'
     Send (Item 100) 0x0100 0x28

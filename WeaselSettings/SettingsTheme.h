@@ -23,13 +23,12 @@ inline void DrawFocus(const DRAWITEMSTRUCT& item) {
   }
 }
 
-inline void DrawSecondary(const DRAWITEMSTRUCT& item, bool quiet) {
+inline void DrawSecondary(const DRAWITEMSTRUCT& item, bool quiet,
+                          COLORREF background = RGB(255, 255, 255)) {
   const bool hc = HighContrast();
   const bool disabled = (item.itemState & ODS_DISABLED) != 0;
   const bool pressed = !disabled && (item.itemState & ODS_SELECTED);
-  const COLORREF surface = hc      ? GetSysColor(COLOR_WINDOW)
-                           : quiet ? RGB(241, 245, 242)
-                                   : RGB(255, 255, 255);
+  const COLORREF surface = hc ? GetSysColor(COLOR_WINDOW) : background;
   const COLORREF fill =
       hc         ? GetSysColor(pressed ? COLOR_HIGHLIGHT : COLOR_WINDOW)
       : pressed  ? RGB(221, 233, 226)
