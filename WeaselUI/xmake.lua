@@ -6,7 +6,8 @@ target("WeaselUI")
   add_files("./*.cpp")
   add_defines('INITGUID')
   if is_plat('windows') then
-    set_symbols("debug")
+    -- Keep static-library debug info in each object; the final link emits the PDB.
+    add_cxxflags("/Z7")
     add_ldflags("/DEBUG", {force = true})
   elseif is_plat('mingw') then
     add_cxflags("-g", {force = true})
