@@ -10,6 +10,12 @@
 #include "InstallOptionsDlg.h"
 
 #include <ShellScalingApi.h>
+#ifdef WEASEL_PERSONAL
+#include <exdisp.h>
+#include <shldisp.h>
+#include <shlobj.h>
+#include <shlguid.h>
+#endif
 #pragma comment(lib, "Shcore.lib")
 CAppModule _Module;
 
@@ -55,6 +61,54 @@ static std::wstring install_dir() {
   return dir;
 }
 
+#ifdef WEASEL_PERSONAL
+// Ask the interactive desktop to start the fixed post-install entry point.
+// The installer may be running with a different user's administrator token.
+static HRESULT ActivateFromDesktop(const wchar_t* action) {
+  CComPtr<IShellWindows> windows;
+  HRESULT hr = windows.CoCreateInstance(CLSID_ShellWindows, nullptr,
+                                        CLSCTX_LOCAL_SERVER);
+  if (FAILED(hr))
+    return hr;
+  CComVariant empty, desktop(CSIDL_DESKTOP);
+  long hwnd = 0;
+  CComPtr<IDispatch> desktopWindow;
+  hr = windows->FindWindowSW(&desktop, &empty, SWC_DESKTOP, &hwnd,
+                             SWFO_NEEDDISPATCH, &desktopWindow);
+  if (hr != S_OK || !desktopWindow)
+    return E_FAIL;
+  CComQIPtr<IServiceProvider> services(desktopWindow);
+  CComPtr<IShellBrowser> browser;
+  if (!services)
+    return E_NOINTERFACE;
+  hr = services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(&browser));
+  if (FAILED(hr))
+    return hr;
+  CComPtr<IShellView> view;
+  hr = browser->QueryActiveShellView(&view);
+  if (FAILED(hr))
+    return hr;
+  CComPtr<IDispatch> background;
+  hr = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(&background));
+  if (FAILED(hr))
+    return hr;
+  CComQIPtr<IShellFolderViewDual> folder(background);
+  CComPtr<IDispatch> app;
+  if (!folder)
+    return E_NOINTERFACE;
+  hr = folder->get_Application(&app);
+  if (FAILED(hr))
+    return hr;
+  CComQIPtr<IShellDispatch2> shell(app);
+  if (!shell)
+    return E_NOINTERFACE;
+  const auto root = install_dir();
+  return shell->ShellExecute(CComBSTR((root + L"\\WeaselDeployer.exe").c_str()),
+                             CComVariant(action), CComVariant(root.c_str()),
+                             CComVariant(L"open"), CComVariant(SW_HIDE));
+}
+#endif
+
 static int CustomInstall(bool installing) {
   std::wstring profile = L"hans";
   bool silent = false;
@@ -90,6 +144,12 @@ static int CustomInstall(bool installing) {
     }
     RegCloseKey(hKey);
   }
+#ifdef WEASEL_PERSONAL
+  // Preserve an existing Windows profile and user directory. New users
+  // choose their typing layout in the single first-run settings window.
+  if (installing)
+    silent = true;
+#endif
   bool _has_installed = !installing && has_installed();
   if (!silent) {
     InstallOptionsDialog dlg;
@@ -138,6 +198,10 @@ static int CustomInstall(bool installing) {
     return 1;
   }
   if (_has_installed) {
+#ifdef WEASEL_PERSONAL
+    if (FAILED(ActivateFromDesktop(L"/activate-quiet")))
+      return 1;
+#else
     std::wstring dir(install_dir());
     std::thread th([dir]() {
       ShellExecuteW(NULL, NULL, (dir + L"\\WeaselServer.exe").c_str(), L"/q",
@@ -150,6 +214,7 @@ static int CustomInstall(bool installing) {
                     L"/deploy", NULL, SW_HIDE);
     });
     th.detach();
+#endif
     MSG_BY_IDS(IDS_STR_MODIFY_SUCCESS_INFO, IDS_STR_MODIFY_SUCCESS_CAP,
                MB_ICONINFORMATION | MB_OK);
   }
@@ -165,6 +230,14 @@ LPCTSTR GetParamByPrefix(LPCTSTR lpCmdLine, LPCTSTR prefix) {
 
 static int Run(LPTSTR lpCmdLine) {
   constexpr bool silent = true;
+#ifdef WEASEL_PERSONAL
+  if (!wcscmp(lpCmdLine, L"/finish"))
+    return FAILED(ActivateFromDesktop(L"/activate"));
+  if (!wcscmp(lpCmdLine, L"/finish-quiet"))
+    return FAILED(ActivateFromDesktop(L"/activate-quiet"));
+  if (!wcscmp(lpCmdLine, L"/finish-resources"))
+    return FAILED(ActivateFromDesktop(L"/activate-resources"));
+#endif
   // parameter /? or /help to show commandline args
   if (!wcscmp(L"/?", lpCmdLine) || !wcscmp(L"/help", lpCmdLine)) {
     WCHAR msg[1024] = {0};
@@ -186,12 +259,16 @@ static int Run(LPTSTR lpCmdLine) {
           L"/ls            - Set Weasel language to Simplified Chinese\n"
           L"/lt            - Set Weasel language to Traditional Chinese\n"
           L"/le            - Set Weasel language to English\n"
+#ifndef WEASEL_PERSONAL
           L"/eu            - Enable automatic update check\n"
           L"/du            - Disable automatic update check\n"
+#endif
           L"/toggleime     - Toggle IME on open/close(ctrl+space)\n"
           L"/toggleascii   - Toggle ASCII on open/close(ctrl+space)\n"
+#ifndef WEASEL_PERSONAL
           L"/testing       - Set update channel to testing\n"
           L"/release       - Set update channel to release\n"
+#endif
           L"/userdir:<dir> - Set user directory\n",
           L"WeaselSetup", MB_ICONINFORMATION | MB_OK);
     }
@@ -221,6 +298,11 @@ static int Run(LPTSTR lpCmdLine) {
                           L"Language", L"eng", REG_SZ);
   }
 
+#ifdef WEASEL_PERSONAL
+  if (!wcscmp(L"/eu", lpCmdLine) || !wcscmp(L"/du", lpCmdLine) ||
+      !wcscmp(L"/testing", lpCmdLine) || !wcscmp(L"/release", lpCmdLine))
+    return ERROR_NOT_SUPPORTED;
+#else
   if (!wcscmp(L"/eu", lpCmdLine)) {
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
                           L"CheckForUpdates", L"1", REG_SZ);
@@ -229,6 +311,7 @@ static int Run(LPTSTR lpCmdLine) {
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel\\Updates",
                           L"CheckForUpdates", L"0", REG_SZ);
   }
+#endif
 
   if (!wcscmp(L"/toggleime", lpCmdLine)) {
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
@@ -238,6 +321,7 @@ static int Run(LPTSTR lpCmdLine) {
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
                           L"ToggleImeOnOpenClose", L"no", REG_SZ);
   }
+#ifndef WEASEL_PERSONAL
   if (!wcscmp(L"/testing", lpCmdLine)) {
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
                           L"UpdateChannel", L"testing", REG_SZ);
@@ -246,6 +330,7 @@ static int Run(LPTSTR lpCmdLine) {
     return SetRegKeyValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
                           L"UpdateChannel", L"release", REG_SZ);
   }
+#endif
 
   if (!IsProcAdmin()) {
     return RestartAsAdmin(lpCmdLine);

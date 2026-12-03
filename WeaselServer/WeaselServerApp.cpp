@@ -21,7 +21,7 @@ int WeaselServerApp::Run() {
   }
   LOG(INFO) << "IPC server window started";
 
-  // win_sparkle_set_appcast_url("http://localhost:8000/weasel/update/appcast.xml");
+#ifndef WEASEL_PERSONAL
   win_sparkle_set_registry_path("Software\\Rime\\Weasel\\Updates");
   if (GetThreadUILanguage() ==
       MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL))
@@ -32,6 +32,7 @@ int WeaselServerApp::Run() {
   else
     win_sparkle_set_lang("en");
   win_sparkle_init();
+#endif
   LOG(INFO) << "creating candidate UI";
   if (!m_ui.Create(m_server.GetHWnd())) {
     LOG(ERROR) << "failed to create candidate UI";
@@ -60,7 +61,9 @@ int WeaselServerApp::Run() {
   m_handler->Finalize();
   m_ui.Destroy();
   tray_icon.RemoveIcon();
+#ifndef WEASEL_PERSONAL
   win_sparkle_cleanup();
+#endif
 
   return ret;
 }
@@ -87,7 +90,9 @@ void WeaselServerApp::SetupMenuHandlers() {
                           std::bind(open, L"https://rime.im/"));
   m_server.AddMenuHandler(ID_WEASELTRAY_FORUM,
                           std::bind(open, L"https://rime.im/discuss/"));
+#ifndef WEASEL_PERSONAL
   m_server.AddMenuHandler(ID_WEASELTRAY_CHECKUPDATE, check_update);
+#endif
   m_server.AddMenuHandler(ID_WEASELTRAY_INSTALLDIR, std::bind(explore, dir));
   m_server.AddMenuHandler(ID_WEASELTRAY_USERCONFIG,
                           std::bind(explore, WeaselUserDataPath()));

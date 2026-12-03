@@ -9,7 +9,9 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#ifndef WEASEL_PERSONAL
 #include <winsparkle.h>
+#endif
 
 #include "WeaselTrayIcon.h"
 
@@ -36,6 +38,7 @@ class WeaselServerApp {
                                     SW_SHOWNORMAL) > 32;
   }
 
+#ifndef WEASEL_PERSONAL
   static bool check_update() {
     // when checked manually, show testing versions too
     std::string feed_url = GetCustomResource("ManualUpdateFeedURL", "APPCAST");
@@ -51,6 +54,7 @@ class WeaselServerApp {
     win_sparkle_check_update_with_ui();
     return true;
   }
+#endif
 
   static fs::path install_dir() {
     WCHAR exe_path[MAX_PATH] = {0};

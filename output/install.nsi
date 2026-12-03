@@ -6,6 +6,11 @@
 !include winVer.nsh
 
 Unicode true
+SetCompressor /SOLID lzma
+
+!ifdef WEASEL_PERSONAL_DATA
+!include "..\tools\wanxiang\Model.nsh"
+!endif
 
 ;--------------------------------
 ; General
@@ -18,25 +23,40 @@ Unicode true
 !define WEASEL_BUILD 0
 !endif
 
+!ifdef WEASEL_PERSONAL_DATA
+!define WEASEL_ROOT $INSTDIR\weasel-personal
+!else
 !define WEASEL_ROOT $INSTDIR\weasel-${WEASEL_VERSION}
+!endif
 !define REG_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel"
 
 ; The name of the installer
+!ifdef WEASEL_PERSONAL_DATA
+Name "小狼毫 · 万象个人版 ${WEASEL_VERSION}"
+!ifndef PERSONAL_INSTALLER_OUT
+!define PERSONAL_INSTALLER_OUT "archives\weasel-personal-${PRODUCT_VERSION}-installer.exe"
+!endif
+OutFile "${PERSONAL_INSTALLER_OUT}"
+!else
 Name "小狼毫 ${WEASEL_VERSION}"
-
-; The file to write
 OutFile "archives\weasel-${PRODUCT_VERSION}-installer.exe"
+!endif
 
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
+!ifdef WEASEL_PERSONAL_DATA
+VIAddVersionKey /LANG=2052 "ProductName" "小狼毫 · 万象个人版"
+VIAddVersionKey /LANG=2052 "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=2052 "FileVersion" "${WEASEL_VERSION}.${WEASEL_BUILD}"
+!else
 VIAddVersionKey /LANG=2052 "ProductName" "小狼毫"
+VIAddVersionKey /LANG=2052 "FileVersion" "${WEASEL_VERSION}"
+!endif
 VIAddVersionKey /LANG=2052 "Comments" "Powered by RIME | 中州韻輸入法引擎"
 VIAddVersionKey /LANG=2052 "CompanyName" "式恕堂"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyleft RIME Developers"
 VIAddVersionKey /LANG=2052 "FileDescription" "小狼毫輸入法"
-VIAddVersionKey /LANG=2052 "FileVersion" "${WEASEL_VERSION}"
 
 !define MUI_ICON ..\resource\weasel.ico
-SetCompressor /SOLID lzma
 
 
 ; Request application privileges for Windows Vista
@@ -46,7 +66,7 @@ RequestExecutionLevel admin
 
 ; Pages
 
-!insertmacro MUI_PAGE_LICENSE "LICENSE.txt"
+!insertmacro MUI_PAGE_LICENSE "..\LICENSE.txt"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -113,6 +133,20 @@ LangString AUTOCHKUPDATE ${LANG_ENGLISH} "Automatically check for updates?"
 ;--------------------------------
 
 Function .onInit
+!ifdef WEASEL_PERSONAL_DATA
+  ; Validate the offline bundle before touching any earlier installation.
+  ${IfNot} ${AtLeastBuild} 17763
+    SetErrorLevel 2
+    MessageBox MB_OK|MB_ICONSTOP "万象个人版需要 Windows 10 1809 或更高版本。" /SD IDOK
+    Abort
+  ${EndIf}
+  !insertmacro CheckWanxiangModel
+  ${If} ${IsNativeARM64}
+    SetErrorLevel 2
+    MessageBox MB_OK|MB_ICONSTOP "此安装包仅包含 x86 和 x64 输入法组件。" /SD IDOK
+    Abort
+  ${EndIf}
+!endif
   ; if not version >= 8.1, quit and MessageBox(if not silent)
   ${IfNot} ${AtLeastWin8.1}
     IfSilent toquit
@@ -149,13 +183,22 @@ skip:
 
   StrCpy $0 "Upgrade"
   IfSilent uninst 0
+!ifdef WEASEL_PERSONAL_DATA
+  MessageBox MB_OKCANCEL|MB_ICONINFORMATION "切换到万象个人版？当前输入服务将暂时停止。原用户目录和词库会保留。" IDOK uninst
+!else
   MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CONFIRMATION)" IDOK uninst
+!endif
   Abort
 
 uninst:
   ; Backup data directory from previous installation, user files may exist
   ReadRegStr $R1 HKLM SOFTWARE\Rime\Weasel "WeaselRoot"
-  StrCmp $R1 "" call_uninstaller
+  StrCmp $R1 "" invalid_previous_install
+  IfFileExists "$R1\WeaselServer.exe" 0 invalid_previous_install
+!ifdef WEASEL_PERSONAL_DATA
+  ; Do not stop the active IME while the wizard can still be cancelled.
+  GoTo done
+!else
   IfFileExists $R1\data\*.* 0 call_uninstaller
   CreateDirectory $TEMP\weasel-backup
   CopyFiles $R1\data\*.* $TEMP\weasel-backup
@@ -188,7 +231,13 @@ call_uninstaller:
   ; Prompt reboot
   SetRebootFlag true
   Sleep 800
+  GoTo done
+!endif
 
+invalid_previous_install:
+  SetErrorLevel 1
+  MessageBox MB_OK|MB_ICONSTOP "找不到原安装目录或服务程序，已停止升级。" /SD IDOK
+  Abort
 done:
 FunctionEnd
 
@@ -197,9 +246,31 @@ FunctionEnd
 InstallDirRegKey HKLM "Software\Rime\Weasel" "InstallDir"
 
 ; The stuff to install
+!macro FrontendFiles prefix
+  File "${prefix}WeaselDeployer.exe"
+  File "${prefix}WeaselServer.exe"
+  File "${prefix}rime.dll"
+!ifdef WEASEL_PERSONAL_DATA
+  File "${prefix}WeaselSettings.exe"
+!else
+  File "${prefix}WinSparkle.dll"
+!endif
+!macroend
+
 Section "Weasel"
 
   SectionIn RO
+
+!ifdef WEASEL_PERSONAL_DATA
+  ${If} $0 == "Upgrade"
+    ReadRegStr $R1 HKLM SOFTWARE\Rime\Weasel "WeaselRoot"
+    IfFileExists "$R1\WeaselServer.exe" +2 0
+    Abort "找不到原输入服务，未开始升级。"
+    ExecWait '"$R1\WeaselServer.exe" /quit'
+    SetShellVarContext all
+    Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUPDATER).lnk"
+  ${EndIf}
+!endif
 
   ; Write the new installation path into the registry
   ; redirect on 64 bit system
@@ -208,6 +279,15 @@ Section "Weasel"
 
   ; Reset INSTDIR for the new version
   StrCpy $INSTDIR "${WEASEL_ROOT}"
+!ifdef WEASEL_PERSONAL_DATA
+  ; Early personal builds used a versioned directory. Keep using it, including
+  ; its data.previous-* history, across the change to independent versioning.
+  ${If} $0 == "Upgrade"
+  ${AndIf} ${FileExists} "$R1\WeaselSettings.exe"
+  ${AndIf} ${FileExists} "$R1\data\wanxiang-attribution.txt"
+    StrCpy $INSTDIR "$R1"
+  ${EndIf}
+!endif
 
   ; Do not launch the old server again after removing its dependencies.
   ${If} $0 != "Upgrade"
@@ -215,17 +295,28 @@ Section "Weasel"
     ExecWait '"$INSTDIR\WeaselServer.exe" /quit'
   ${EndIf}
 
+!ifdef WEASEL_PERSONAL_DATA
+  SetOverwrite on
+!else
   SetOverwrite try
+!endif
   ; Set output path to the installation directory.
   SetOutPath $INSTDIR
 
+!ifndef WEASEL_PERSONAL_DATA
   IfFileExists $TEMP\weasel-backup\*.* 0 program_files
   CreateDirectory $INSTDIR\data
   CopyFiles $TEMP\weasel-backup\*.* $INSTDIR\data
   RMDir /r $TEMP\weasel-backup
 
 program_files:
-  File "LICENSE.txt"
+!endif
+  File "..\LICENSE.txt"
+!ifdef WEASEL_PERSONAL_DATA
+  File /oname=README.txt "..\PERSONAL.md"
+  File "..\PersonalRelease.props"
+  File /oname=LICENSE-libyaml.txt "..\WeaselSettings\vendor\libyaml\License"
+!else
   File "README.txt"
   File "7-zip-license.txt"
   File "7z.dll"
@@ -235,53 +326,44 @@ program_files:
   File "curl-ca-bundle.crt"
   File "rime-install.bat"
   File "rime-install-config.bat"
+!endif
   File "start_service.bat"
   File "stop_service.bat"
   File "weasel.dll"
   ${If} ${RunningX64}
     File "weaselx64.dll"
   ${EndIf}
+!ifndef WEASEL_PERSONAL_DATA
   ${If} ${IsNativeARM64}
     File /nonfatal "weaselARM.dll"
     File /nonfatal "weaselARM64.dll"
     File /nonfatal "weaselARM64X.dll"
   ${EndIf}
+!endif
   ; install x64 build for NativeARM64_WINDOWS11 and NativeAMD64_WINDOWS11
   ${If} ${AtLeastWin11} ; Windows 11 and above
     ${If} ${IsNativeARM64}
-      File "WeaselDeployer.exe"
-      File "WeaselServer.exe"
-      File "rime.dll"
-      File "WinSparkle.dll"
+      !insertmacro FrontendFiles ""
     ${ElseIf} ${IsNativeAMD64}
-      File "WeaselDeployer.exe"
-      File "WeaselServer.exe"
-      File "rime.dll"
-      File "WinSparkle.dll"
+      !insertmacro FrontendFiles ""
     ${Else}
-      File "Win32\WeaselDeployer.exe"
-      File "Win32\WeaselServer.exe"
-      File "Win32\rime.dll"
-      File "Win32\WinSparkle.dll"
+      !insertmacro FrontendFiles "Win32\"
     ${Endif}
   ; install x64 build for NativeAMD64_BELLOW_WINDOWS11
   ${Else} ; Windows 10 or bellow
     ${If} ${IsNativeAMD64}
-      File "WeaselDeployer.exe"
-      File "WeaselServer.exe"
-      File "rime.dll"
-      File "WinSparkle.dll"
+      !insertmacro FrontendFiles ""
     ${Else}
-      File "Win32\WeaselDeployer.exe"
-      File "Win32\WeaselServer.exe"
-      File "Win32\rime.dll"
-      File "Win32\WinSparkle.dll"
+      !insertmacro FrontendFiles "Win32\"
     ${Endif}
   ${Endif}
 
   File "WeaselSetup.exe"
   File "WeaselLanguageProfile.ps1"
   ; shared data files
+!ifdef WEASEL_PERSONAL_DATA
+  !insertmacro InstallWanxiangShared
+!else
   SetOutPath $INSTDIR\data
   File "data\*.yaml"
   File /nonfatal "data\*.txt"
@@ -290,6 +372,7 @@ program_files:
   SetOutPath $INSTDIR\data\opencc
   File "data\opencc\*.json"
   File "data\opencc\*.ocd*"
+!endif
 
   SetOutPath $INSTDIR
 
@@ -304,21 +387,33 @@ program_files:
   IfErrors +2 0
   StrCpy $R2 "/t"
 
-  ExecWait '"$INSTDIR\WeaselSetup.exe" $R2'
+  ExecWait '"$INSTDIR\WeaselSetup.exe" $R2' $R3
+!ifdef WEASEL_PERSONAL_DATA
+  ${If} $R3 != 0
+    SetErrorLevel 1
+    Abort "Windows 输入法注册失败。"
+  ${EndIf}
+!endif
 
   ; Write the uninstall keys for Windows
+!ifdef WEASEL_PERSONAL_DATA
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "小狼毫 · 万象个人版"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "Publisher" "个人构建"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
+!else
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "$(DISPLAYNAME)"
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\WeaselServer.exe"'
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${WEASEL_VERSION}.${WEASEL_BUILD}"
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${REG_UNINST_KEY}" "Publisher" "式恕堂"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${WEASEL_VERSION}.${WEASEL_BUILD}"
+!endif
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayIcon" '"$INSTDIR\WeaselServer.exe"'
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${REG_UNINST_KEY}" "URLInfoAbout" "https://rime.im/"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "HelpLink" "https://rime.im/docs/"
   WriteRegDWORD HKLM "${REG_UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${REG_UNINST_KEY}" "NoRepair" 1
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; run as user...
+!ifndef WEASEL_PERSONAL_DATA
   IfSilent deploy_silently
   ExecWait "$INSTDIR\WeaselDeployer.exe /install"
   GoTo deploy_done
@@ -326,6 +421,7 @@ program_files:
   deploy_silently:
   ExecWait "$INSTDIR\WeaselDeployer.exe /deploy"
   deploy_done:
+!endif
 
   ; don't redirect on 64 bit system for auto run setting
   ${If} ${IsNativeARM64}
@@ -335,10 +431,18 @@ program_files:
   ${Endif}
   ; Write autorun key
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "WeaselServer" "$INSTDIR\WeaselServer.exe"
-  ; Start WeaselServer
-  Exec "$INSTDIR\WeaselServer.exe"
-
-  ; option CheckForUpdates
+!ifdef WEASEL_PERSONAL_DATA
+  StrCpy $R2 "/finish"
+  IfSilent 0 +2
+  StrCpy $R2 "/finish-quiet"
+  ExecWait '"$INSTDIR\WeaselSetup.exe" $R2' $R3
+  ${If} $R3 != 0
+    DetailPrint "未能在桌面用户的会话中启动输入法。"
+    IfSilent +2
+    MessageBox MB_OK|MB_ICONEXCLAMATION "程序已安装。请用你的 Windows 帐号从开始菜单打开小狼毫服务和输入法设置。"
+  ${EndIf}
+!else
+  Exec '"$INSTDIR\WeaselServer.exe"'
   IfSilent DisableAutoCheckUpdate
   MessageBox MB_YESNO|MB_ICONINFORMATION "$(AUTOCHKUPDATE)" IDYES EnableAutoCheckUpdate
   DisableAutoCheckUpdate:
@@ -347,6 +451,7 @@ program_files:
   EnableAutoCheckUpdate:
   WriteRegStr HKCU "Software\Rime\Weasel\Updates" "CheckForUpdates" "1"
   end:
+!endif
 
   ; Prompt reboot
   StrCmp $0 "Upgrade" 0 +2
@@ -366,7 +471,9 @@ Section "Start Menu Shortcuts"
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSERVER).lnk" "$INSTDIR\WeaselServer.exe" "" "$INSTDIR\WeaselServer.exe" 0
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUSERFOLDER).lnk" "$INSTDIR\WeaselServer.exe" "/userdir" "$SYSDIR\shell32.dll" 126
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORAPPFOLDER).lnk" "$INSTDIR\WeaselServer.exe" "/weaseldir" "$SYSDIR\shell32.dll" 19
+!ifndef WEASEL_PERSONAL_DATA
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUPDATER).lnk" "$INSTDIR\WeaselServer.exe" "/update" "$SYSDIR\shell32.dll" 13
+!endif
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSETUP).lnk" "$INSTDIR\WeaselSetup.exe" "" "$SYSDIR\shell32.dll" 162
   CreateShortCut "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUNINSTALL).lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
 
@@ -378,12 +485,21 @@ SectionEnd
 
 Section "Uninstall"
 
+!ifdef WEASEL_PERSONAL_DATA
+  ReadRegStr $R1 HKLM SOFTWARE\Rime\Weasel "WeaselRoot"
+  ${If} $R1 != $INSTDIR
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Windows 当前使用另一个小狼毫安装目录。请在系统的应用列表中管理当前版本。" /SD IDOK
+    SetErrorLevel 1
+    Abort
+  ${EndIf}
+!endif
   ExecWait '"$INSTDIR\WeaselServer.exe" /quit'
 
   ExecWait '"$INSTDIR\WeaselSetup.exe" /u'
 
   ; Remove registry keys
-  DeleteRegKey HKLM SOFTWARE\Rime
+  DeleteRegKey HKLM SOFTWARE\Rime\Weasel
+  DeleteRegKey /ifempty HKLM SOFTWARE\Rime
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel"
   ; don't redirect on 64 bit system for auto run setting
   ${If} ${IsNativeARM64}
@@ -395,14 +511,46 @@ Section "Uninstall"
 
   ; Remove files and uninstaller
   SetOutPath $TEMP
+!ifdef WEASEL_PERSONAL_DATA
+  !insertmacro RemoveWanxiangFiles "$INSTDIR\data"
+  Delete "$INSTDIR\weasel.dll"
+  Delete "$INSTDIR\weaselx64.dll"
+  Delete "$INSTDIR\rime.dll"
+  Delete "$INSTDIR\WeaselServer.exe"
+  Delete "$INSTDIR\WeaselDeployer.exe"
+  Delete "$INSTDIR\WeaselSettings.exe"
+  Delete "$INSTDIR\WeaselSetup.exe"
+  Delete "$INSTDIR\WeaselLanguageProfile.ps1"
+  Delete "$INSTDIR\start_service.bat"
+  Delete "$INSTDIR\stop_service.bat"
+  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\LICENSE-libyaml.txt"
+  Delete "$INSTDIR\README.txt"
+  Delete "$INSTDIR\PersonalRelease.props"
+  Delete "$INSTDIR\uninstall.exe"
+!else
   Delete  "$INSTDIR\data\opencc\*.*"
   Delete  "$INSTDIR\data\*.*"
   Delete  "$INSTDIR\*.*"
   RMDir  "$INSTDIR\data\opencc"
+!endif
   RMDir  "$INSTDIR\data"
   RMDir  "$INSTDIR"
   SetShellVarContext all
+!ifdef WEASEL_PERSONAL_DATA
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORMANUAL).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSETTING).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDICT).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSYNC).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORDEPLOY).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSERVER).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUSERFOLDER).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORAPPFOLDER).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORSETUP).lnk"
+  Delete "$SMPROGRAMS\$(DISPLAYNAME)\$(LNKFORUNINSTALL).lnk"
+!else
   Delete  "$SMPROGRAMS\$(DISPLAYNAME)\*.*"
+!endif
   RMDir  "$SMPROGRAMS\$(DISPLAYNAME)"
 
   ; Prompt reboot

@@ -13,6 +13,7 @@ compile_commands.json
 /output/*.exp
 /output/Win32/*.exp
 /output/*.ilk
+/output/Win32/*.ilk
 /output/*.iobj
 /output/*.ipdb
 /output/*.pdb

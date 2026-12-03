@@ -9,7 +9,6 @@
 #include <WeaselUI.h>
 #include <RimeWithWeasel.h>
 #include <WeaselUtility.h>
-#include <winsparkle.h>
 #include <functional>
 #include <ShellScalingApi.h>
 #include <WinUser.h>
@@ -72,6 +71,11 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
     WeaselServerApp::explore(WeaselServerApp::install_dir());
     return 0;
   }
+#ifdef WEASEL_PERSONAL
+  // Old shortcuts must not restart the user's input service.
+  if (!wcscmp(L"/update", lpstrCmdLine))
+    return ERROR_NOT_SUPPORTED;
+#endif
   if (!wcscmp(L"/ascii", lpstrCmdLine) || !wcscmp(L"/nascii", lpstrCmdLine)) {
     weasel::Client client;
     bool ascii = !wcscmp(L"/ascii", lpstrCmdLine);
@@ -107,10 +111,12 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
       return 0;
   }
 
+#ifndef WEASEL_PERSONAL
   bool check_updates = !wcscmp(L"/update", lpstrCmdLine);
   if (check_updates) {
     WeaselServerApp::check_update();
   }
+#endif
 
   CreateDirectory(WeaselUserDataPath().c_str(), NULL);
 
