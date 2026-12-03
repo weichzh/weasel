@@ -62,6 +62,8 @@ $data = & .\tools\wanxiang\Prepare.ps1 -Offline
 
 配置来自 [amzxyz 等维护的万象 Base v18.2.1](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.2.1)。[万象拼音语法模型](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS) 作者为 amzxyz。资源版本、署名和再分发说明随数据放在 `data/wanxiang-attribution.txt`；资源准备与隔离测试见[资源指南](tools/wanxiang/README.md)。
 
+完整开发过程见[开发流程与本次迁移记录](DEVELOPMENT.md)，包括短分支、隔离试打、干净构建和沙盒升级验收。
+
 ## 版本维护
 
 **程序和资源分别编号。** 设置窗口标题和 Windows 应用列表显示程序版本，首版为 `0.1.0`。只修复问题时升补丁号（如 `0.1.1`），增加功能时升次版本号（如 `0.2.0`）。无需每个提交都改版本。
