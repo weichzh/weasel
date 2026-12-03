@@ -32,7 +32,7 @@ constexpr int kMinWidth = 710;
 constexpr int kLayoutHeight = 560;
 constexpr int kMinHeight = 490;
 constexpr wchar_t kWindowClass[] = L"WeaselSettings";
-constexpr wchar_t kTitle[] = L"小狼毫设置 · 万象个人版 " WEASEL_PRODUCT_VERSION;
+constexpr wchar_t kTitle[] = L"小狼毫设置 · 万象 " WEASEL_PRODUCT_VERSION;
 
 class ComApartment {
  public:

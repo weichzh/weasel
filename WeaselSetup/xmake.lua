@@ -1,6 +1,6 @@
 target("WeaselSetup")
   set_kind("binary")
-  if has_config("personal") then
+  if not has_config("upstream") then
     add_rules("personal.release")
   end
   add_files("./*.cpp")
@@ -11,7 +11,7 @@ target("WeaselSetup")
   add_files("$(projectdir)/PerMonitorHighDPIAware.manifest")
   add_ldflags("/DEBUG /OPT:REF /OPT:ICF /LARGEADDRESSAWARE /ERRORREPORT:QUEUE")
 
-  if not has_config("personal") then
+  if has_config("upstream") then
     before_build(function(target)
       local target_dir = path.join(target:targetdir(), target:name())
       if not os.exists(target_dir) then

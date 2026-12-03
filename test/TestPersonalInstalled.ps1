@@ -1,10 +1,13 @@
-# Run inside a fresh Windows Sandbox. C:\test-bundle is the read-only input
+﻿# Run inside a fresh Windows Sandbox. C:\test-bundle is the read-only input
 # share; C:\test-output is the dedicated results share. Never use a host IME.
-param([switch]$ResourcesOnly)
+param([switch]$ResourcesOnly, [string]$PreviousInstaller)
 $ErrorActionPreference = 'Stop'
 if ($env:USERNAME -ne 'WDAGUtilityAccount' -or !(Test-Path -LiteralPath C:\test-output) -or
     !(Test-Path -LiteralPath C:\test-bundle\SandboxImeSmoke.exe)) {
     throw 'This test requires the dedicated Windows Sandbox environment.'
+}
+if ($ResourcesOnly -and $PreviousInstaller) {
+    throw 'Use -PreviousInstaller only when testing a program upgrade.'
 }
 $bundle = 'C:\test-bundle'
 $result = 'C:\test-output'
@@ -42,10 +45,26 @@ function Check-Input {
     }
 }
 try {
-    $installer = @(Get-ChildItem -LiteralPath $bundle -Filter 'weasel-personal-*-installer.exe')
+    $installer = @(Get-ChildItem -LiteralPath $bundle -File -Filter 'weasel-wanxiang-*-installer.exe' |
+        Where-Object Name -Match '^weasel-wanxiang-\d+\.\d+\.\d+-installer\.exe$')
     $updater = @(Get-ChildItem -LiteralPath $bundle -Filter 'wanxiang-base-*-data.exe')
-    if ($installer.Count -ne 1 -or $updater.Count -ne 1) { throw 'Expected one program installer and one data update.' }
+    if ((!$ResourcesOnly -and $installer.Count -ne 1) -or $updater.Count -ne 1) {
+        throw 'Expected one Wanxiang program installer (except in resources-only mode) and one data update.'
+    }
     $user = Join-Path $env:APPDATA 'Rime'
+    $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry32')
+    $previousRoot = $null
+    $previousServer = 0
+    if ($PreviousInstaller) {
+        Run (Get-Item -LiteralPath $PreviousInstaller).FullName @('/S')
+        $key = $registry.OpenSubKey('Software\Rime\Weasel')
+        $previousRoot = $program = $key.GetValue('WeaselRoot')
+        $key.Close()
+        $previousServer = Wait-Server 0
+        if (!(Test-Path "$user\wanxiang.custom.yaml")) {
+            Get-ChildItem "$bundle\flypy" -File -Filter '*.custom.yaml' | Copy-Item -Destination $user
+        }
+    }
     $existing = @{}
     if (Test-Path "$user\wanxiang.custom.yaml") {
         Get-ChildItem "$user\*.custom.yaml" -File | ForEach-Object {
@@ -53,24 +72,29 @@ try {
         }
     }
     if (!$ResourcesOnly) { Run $installer[0].FullName @('/S') }
-    $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry32')
     $key = $registry.OpenSubKey('Software\Rime\Weasel')
     $program = $key.GetValue('WeaselRoot')
     $key.Close()
     if (!$ResourcesOnly) {
+        if ($previousRoot -and $program -ne $previousRoot) {
+            throw "Upgrade moved the existing installation from '$previousRoot' to '$program'."
+        }
         $arp = $registry.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall\Weasel')
+        if ($arp.GetValue('DisplayName') -cne '小狼毫 · 万象') {
+            throw 'Unexpected Windows app name after installation.'
+        }
         $version = $installer[0].VersionInfo.ProductVersion
         if (!$version -or $arp.GetValue('DisplayVersion') -cne $version -or
             (Get-Item -LiteralPath "$program\WeaselSettings.exe").VersionInfo.ProductVersion -cne $version) {
-            throw 'The installer, Windows app list and settings executable disagree on the personal version.'
+            throw 'The installer, Windows app list and settings executable disagree on the program version.'
         }
         $arp.Close()
     }
     $registry.Close()
-    $server = Wait-Server 0
+    $server = Wait-Server $previousServer
     Write-Host "Registered program: $program, desktop server: $server"
     if (!(Test-Path "$program\WeaselSettings.exe") -or (Test-Path "$program\WinSparkle.dll")) {
-        throw 'Installed frontend does not match the personal package.'
+        throw 'Installed frontend does not match the Wanxiang package.'
     }
     if (!$ResourcesOnly) {
         if (!$existing.Count) {

@@ -1,19 +1,19 @@
 target("WeaselDeployer")
   set_kind("binary")
-  if has_config("personal") then
+  if not has_config("upstream") then
     add_rules("personal.release")
     add_rules("personal.deps", {rime = true})
   end
   add_files("./*.cpp")
   add_rules("add_rcfiles", "use_weaselconstants", "subcmd")
   add_links("imm32", "kernel32", "d2d1", "dwrite", "Shcore")
-  if not has_config("personal") then
+  if has_config("upstream") then
     add_links("rime")
   end
   add_deps("WeaselIPC", "RimeWithWeasel", "WeaselUI")
   add_files("$(projectdir)/PerMonitorHighDPIAware.manifest")
   add_ldflags("/DEBUG /OPT:ICF /LARGEADDRESSAWARE /ERRORREPORT:QUEUE")
-  if not has_config("personal") then
+  if has_config("upstream") then
     before_build(function(target)
       local target_dir = path.join(target:targetdir(), target:name())
       if not os.exists(target_dir) then

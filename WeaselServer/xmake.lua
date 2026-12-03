@@ -1,13 +1,13 @@
 target("WeaselServer")
   set_kind("binary")
-  if has_config("personal") then
+  if not has_config("upstream") then
     add_rules("personal.release")
     add_rules("personal.deps", {rime = true})
   end
   add_files("./*.cpp")
   add_rules("add_rcfiles", "subwin")
   add_links("imm32", "kernel32")
-  if not has_config("personal") then
+  if has_config("upstream") then
     add_links("rime")
   end
   add_deps("WeaselUI", "WeaselIPC", "RimeWithWeasel", "WeaselIPCServer")
@@ -15,7 +15,7 @@ target("WeaselServer")
   add_files("$(projectdir)/PerMonitorHighDPIAware.manifest")
   add_ldflags("/DEBUG /OPT:REF /OPT:ICF /LARGEADDRESSAWARE /ERRORREPORT:QUEUE")
   set_policy("windows.manifest.uac", "invoker")
-  if not has_config("personal") then
+  if has_config("upstream") then
     before_build(function(target)
       local target_dir = path.join(target:targetdir(), target:name())
       if not os.exists(target_dir) then

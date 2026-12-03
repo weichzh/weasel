@@ -1,6 +1,6 @@
 target("WeaselTSF")
   set_kind("shared")
-  if has_config("personal") then
+  if not has_config("upstream") then
     add_rules("personal.release", "personal.deps")
   end
   add_files("./*.cpp", "WeaselTSF.def")
@@ -22,7 +22,7 @@ target("WeaselTSF")
 
   add_files("$(projectdir)/PerMonitorHighDPIAware.manifest")
   add_shflags("/DEBUG /OPT:REF /OPT:ICF")
-  if not has_config("personal") then
+  if has_config("upstream") then
     before_build(function(target)
       local target_dir = path.join(target:targetdir(), target:name())
       if not os.exists(target_dir) then

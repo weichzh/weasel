@@ -14,7 +14,7 @@ VIProductVersion "${WANXIANG_FILE_VERSION}"
 VIAddVersionKey /LANG=2052 "ProductName" "万象 Base 资源包"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${WANXIANG_PACKAGE_VERSION}"
 VIAddVersionKey /LANG=2052 "FileVersion" "${WANXIANG_FILE_VERSION}"
-VIAddVersionKey /LANG=2052 "FileDescription" "小狼毫个人版 · 万象资源更新"
+VIAddVersionKey /LANG=2052 "FileDescription" "小狼毫 · 万象资源更新"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "万象方案与模型：amzxyz 等，详见资源署名。"
 Icon "..\..\resource\weasel.ico"
 ShowInstDetails show
@@ -81,7 +81,7 @@ confirmed:
   Return
 not_personal:
   SetErrorLevel 2
-  MessageBox MB_OK|MB_ICONSTOP "找不到已安装的万象个人版。首次使用请运行个人版程序安装包。" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "找不到已安装的小狼毫 · 万象。首次使用请先运行程序安装包。" /SD IDOK
   Abort
 FunctionEnd
 

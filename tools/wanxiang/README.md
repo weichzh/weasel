@@ -1,4 +1,4 @@
-# 万象个人版资源
+# 小狼毫 · 万象的资源包
 
 在仓库根目录用 PowerShell 运行：
 
@@ -14,7 +14,7 @@ $shared = & .\tools\wanxiang\Prepare.ps1 -Offline
 
 ## 离线交付
 
-同一目录交付个人版安装 EXE 和 `wanxiang-lts-zh-hans.gram`。模型取自 `$shared\wanxiang-lts-zh-hans.gram`，不压入 EXE。安装器先核对长度（390,786,092 字节）和固定的 SHA-256，再复制到安装目录的 `data` 下；验证不通过就不开始升级。换皮肤、改键位和添加个人词条均不用重新下载模型。
+同一目录交付程序安装包 `weasel-wanxiang-<程序版本>-installer.exe` 和 `wanxiang-lts-zh-hans.gram`。模型取自 `$shared\wanxiang-lts-zh-hans.gram`，不压入 EXE。安装器先核对长度（390,786,092 字节）和固定的 SHA-256，再复制到安装目录的 `data` 下；验证不通过就不开始升级。换皮肤、改键位和添加个人词条均不用重新下载模型。
 
 发布源：[万象 Base v18.2.1](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.2.1)。模型署名：[万象拼音语法模型](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS) — amzxyz（发布资产 ID `763629573`）。详见[维护者的再分发与署名答复](https://github.com/amzxyz/rime-wanxiang-data/issues/61#issuecomment-5674524850)和共享目录的 `wanxiang-attribution.txt`。OpenCC 直接使用 Base 自带的转换配置和字典。
 
@@ -26,7 +26,7 @@ $shared = & .\tools\wanxiang\Prepare.ps1 -Offline
 
 Base 默认全拼，满页 6 个候选。初次选择双拼时，可在中文输入状态下输入 `/flypy`（小鹤）或 `/zrm`（自然码），再重新部署。上游命令在用户根目录没有对应补丁时，会使用共享目录 `custom/` 下的主方案、混输、反查、简码和短语五份模板创建补丁。共享模板不会作为用户补丁自动生效。
 
-把已有设置写成 Rime 原生文件，放在资源缓存之外。以小鹤双拼举例（不作为个人版默认键位），用户目录的 `wanxiang.custom.yaml` 可以包含：
+把已有设置写成 Rime 原生文件，放在资源缓存之外。以小鹤双拼为例（它不是预设键位），用户目录的 `wanxiang.custom.yaml` 可以包含：
 
 ```yaml
 patch:
@@ -49,7 +49,7 @@ patch:
 
 ```powershell
 & .\tools\wanxiang\Prepare.ps1
-xmake personal-test --suite=wanxiang
+xmake verify --suite=wanxiang
 ```
 
-需要本地 NSIS、C++ 工具链和已准备的 librime SDK；用 `xmake personal-deps` 准备依赖。测试在一个无补丁的用户目录检查上游 `/flypy` 生成文件，并重新部署验证小鹤键位和 Base 的 6 候选满页；另用独立用户目录测试自定义 4 候选满页、短语和学习库。用户目录、部署产物和日志都留在打印出的 `build/wanxiang/verify-*`，不启动安装版程序或输入法服务。
+需要本地 NSIS、C++ 工具链和已准备的 librime SDK；用 `xmake deps` 准备依赖。测试在一个无补丁的用户目录检查上游 `/flypy` 生成文件，并重新部署验证小鹤键位和 Base 的 6 候选满页；另用独立用户目录测试自定义 4 候选满页、短语和学习库。用户目录、部署产物和日志都留在打印出的 `build/wanxiang/verify-*`，不启动安装版程序或输入法服务。

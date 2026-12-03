@@ -32,9 +32,10 @@ SetCompressor /SOLID lzma
 
 ; The name of the installer
 !ifdef WEASEL_PERSONAL_DATA
-Name "小狼毫 · 万象个人版 ${WEASEL_VERSION}"
+!define WANXIANG_PRODUCT_NAME "小狼毫 · 万象"
+Name "${WANXIANG_PRODUCT_NAME} ${WEASEL_VERSION}"
 !ifndef PERSONAL_INSTALLER_OUT
-!define PERSONAL_INSTALLER_OUT "archives\weasel-personal-${PRODUCT_VERSION}-installer.exe"
+!define PERSONAL_INSTALLER_OUT "archives\weasel-wanxiang-${PRODUCT_VERSION}-installer.exe"
 !endif
 OutFile "${PERSONAL_INSTALLER_OUT}"
 !else
@@ -44,17 +45,18 @@ OutFile "archives\weasel-${PRODUCT_VERSION}-installer.exe"
 
 VIProductVersion "${WEASEL_VERSION}.${WEASEL_BUILD}"
 !ifdef WEASEL_PERSONAL_DATA
-VIAddVersionKey /LANG=2052 "ProductName" "小狼毫 · 万象个人版"
+VIAddVersionKey /LANG=2052 "ProductName" "${WANXIANG_PRODUCT_NAME}"
+VIAddVersionKey /LANG=2052 "FileDescription" "${WANXIANG_PRODUCT_NAME}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey /LANG=2052 "FileVersion" "${WEASEL_VERSION}.${WEASEL_BUILD}"
 !else
 VIAddVersionKey /LANG=2052 "ProductName" "小狼毫"
 VIAddVersionKey /LANG=2052 "FileVersion" "${WEASEL_VERSION}"
+VIAddVersionKey /LANG=2052 "FileDescription" "小狼毫輸入法"
 !endif
 VIAddVersionKey /LANG=2052 "Comments" "Powered by RIME | 中州韻輸入法引擎"
 VIAddVersionKey /LANG=2052 "CompanyName" "式恕堂"
 VIAddVersionKey /LANG=2052 "LegalCopyright" "Copyleft RIME Developers"
-VIAddVersionKey /LANG=2052 "FileDescription" "小狼毫輸入法"
 
 !define MUI_ICON ..\resource\weasel.ico
 
@@ -137,7 +139,7 @@ Function .onInit
   ; Validate the offline bundle before touching any earlier installation.
   ${IfNot} ${AtLeastBuild} 17763
     SetErrorLevel 2
-    MessageBox MB_OK|MB_ICONSTOP "万象个人版需要 Windows 10 1809 或更高版本。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "${WANXIANG_PRODUCT_NAME}需要 Windows 10 1809 或更高版本。" /SD IDOK
     Abort
   ${EndIf}
   !insertmacro CheckWanxiangModel
@@ -184,7 +186,7 @@ skip:
   StrCpy $0 "Upgrade"
   IfSilent uninst 0
 !ifdef WEASEL_PERSONAL_DATA
-  MessageBox MB_OKCANCEL|MB_ICONINFORMATION "切换到万象个人版？当前输入服务将暂时停止。原用户目录和词库会保留。" IDOK uninst
+  MessageBox MB_OKCANCEL|MB_ICONINFORMATION "继续安装${WANXIANG_PRODUCT_NAME}？当前输入服务将暂时停止。原用户目录和词库会保留。" IDOK uninst
 !else
   MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CONFIRMATION)" IDOK uninst
 !endif
@@ -407,7 +409,7 @@ program_files:
 
   ; Write the uninstall keys for Windows
 !ifdef WEASEL_PERSONAL_DATA
-  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "小狼毫 · 万象个人版"
+  WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayName" "${WANXIANG_PRODUCT_NAME}"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "Publisher" "个人构建"
   WriteRegStr HKLM "${REG_UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
 !else

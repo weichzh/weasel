@@ -3,10 +3,10 @@ set_project("weasel")
 set_xmakever("2.9.4")
 set_defaultmode("release")
 
-option("personal")
+option("upstream")
   set_default(false)
   set_showmenu(true)
-  set_description("Build the Windows personal edition")
+  set_description("Build the historical upstream edition")
 option_end()
 
 option("trial_capture")
@@ -14,6 +14,19 @@ option("trial_capture")
   set_showmenu(true)
   set_description("Enable trial screenshots in WeaselSettings")
 option_end()
+
+if not has_config("upstream") then
+  set_default(false)
+  target("distribution")
+    set_kind("phony")
+    set_default(true)
+    on_build(function()
+      os.execv(os.programfile(), {"dist"}, {
+        envs = {XMAKE_CONFIGDIR = path.absolute("build/config/distribution")}
+      })
+    end)
+  target_end()
+end
 
 set_languages("c++17")
 set_runtimes("MT")  -- 设置运行时库为静态链接，避免/MD与/MT冲突
@@ -33,7 +46,7 @@ add_cxxflags("/EHsc")
 
 includes("tools/xmake/deps.lua")
 
-if has_config("personal") then
+if not has_config("upstream") then
   set_toolchains("personal.v143")
 else
   -- IPC still uses the Boost installation supplied to the legacy build.
@@ -63,7 +76,7 @@ if is_arch("x86") then
   includes("WeaselSetup")
 end
 
-if has_config("personal") then
+if not has_config("upstream") then
   target("personal-programs")
     set_kind("phony")
     add_deps("WeaselSettings", "WeaselTSF", "WeaselDeployer", "WeaselServer")

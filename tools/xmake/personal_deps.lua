@@ -14,7 +14,7 @@ function rime_version()
 end
 
 function sdk_dist(arch)
-    assert(arch == "x86" or arch == "x64", "Personal dependencies support x86 and x64 only.")
+    assert(arch == "x86" or arch == "x64", "Dependencies support x86 and x64 only.")
     return path.join(os.projectdir(), "build/sdk", rime_version(), arch, "dist")
 end
 
@@ -117,7 +117,7 @@ function prepare()
     for _, arch in ipairs(architectures) do
         if not boost_libdir(boost, arch) then build_boost(boost, arch) end
     end
-    print("Personal dependencies ready: Boost 1.84.0 (v143), librime %s (x86 and x64)", rime_version())
+    print("Dependencies ready: Boost 1.84.0 (v143), librime %s (x86 and x64)", rime_version())
 end
 
 function configure(target)
@@ -135,5 +135,5 @@ function check(target)
     local arch = target:arch()
     local boost = boost_root()
     assert(boost_headers_ready(boost) and boost_libdir(boost, arch) and sdk_ready(sdk_dist(arch)),
-           "Personal dependencies missing for " .. arch .. "; run xmake personal-deps [--offline].")
+           "Dependencies missing for " .. arch .. "; run xmake deps [--offline].")
 end

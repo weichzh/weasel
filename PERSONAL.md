@@ -1,10 +1,10 @@
-# 小狼毫 · 万象个人版
+# 小狼毫 · 万象
 
 ## 第一次用：选自己的双拼键位
 
-把个人版安装程序和 `wanxiang-lts-zh-hans.gram` 放在同一文件夹，双击安装程序。两个文件配套使用，安装时无需联网。适用于 Windows 10 1809 或更新版本的 x64、x86 电脑。
+把程序安装包 `weasel-wanxiang-<程序版本>-installer.exe` 和 `wanxiang-lts-zh-hans.gram` 放在同一文件夹，双击安装程序。两个文件配套使用，安装时无需联网。适用于 Windows 10 1809 或更新版本的 x64、x86 电脑。
 
-个人版沿用小狼毫的 Windows 输入法身份。已有小狼毫时，安装会把该输入法切换到个人版，而不是在语言栏再添一个同名选项。原有用户目录继续使用。如有手写配置和积累多年的词库，可先从托盘打开用户文件夹，退出输入服务，再复制一份备份。
+小狼毫 · 万象沿用小狼毫的 Windows 输入法身份。已有小狼毫时，安装会替换现有输入法，不会在语言栏添加第二个小狼毫选项。旧版 `weasel-personal-*-installer.exe` 装好的万象可用新包原地升级，原安装目录和用户目录继续使用。如有手写配置和积累多年的词库，可先从托盘打开用户文件夹，退出输入服务，再复制一份备份。
 
 打开托盘「设置」，在「输入与键位」中选平时使用的键位，例如小鹤双拼、自然码或微软双拼，点击「应用」。这里使用万象 Base，不需要辅助码。按 **Win + 空格** 切到小狼毫；小鹤键位可以用 `nihc` 试打「你好」。默认一页六项，`7/8/9/0` 留给万象筛声调。
 
@@ -30,7 +30,18 @@
 
 ## 从源代码构建
 
-**日常改设置中心**，装好 Xmake 和带 C++ 工具集、ATL、Windows SDK 的 Visual Studio 或 Build Tools，在普通 PowerShell 进入仓库根目录：
+**构建小狼毫 · 万象安装包**，装好 Xmake、带 v143 C++ 工具集和 ATL 的 Visual Studio 或 Build Tools、Windows SDK、PowerShell 7 和 NSIS 3，在仓库根目录运行：
+
+```powershell
+xmake build                # 编译 x86、x64，制作离线套件
+xmake dist --offline       # 只用本地依赖和万象资源缓存
+xmake dist --compile-only  # 只编译程序，不准备万象数据
+xmake dist --data-only     # 只打资源更新包，不编译程序
+```
+
+安装包、独立资源更新包和配套模型位于 `output/archives`。程序分别位于 `build/windows/x64/release` 和 `build/windows/x86/release`。构建使用预编译的 librime，不需要编译引擎。
+
+**日常改设置中心**，只需编译这个目标：
 
 ```powershell
 xmake build WeaselSettings
@@ -38,20 +49,9 @@ xmake build WeaselSettings
 
 在 x64 电脑上默认生成 `build/windows/x64/release/WeaselSettings.exe`。改一个按钮后再运行同一条命令即可。编译不需要准备 Boost、librime DLL 或万象模型，也不会安装或停止输入法。[隔离预览与试打](WeaselSettings/README.md#构建与验收)另行启动。
 
-**构建个人版安装包**，需要 v143 C++ 工具集和 ATL、Windows SDK、PowerShell 7、NSIS 3。在仓库根目录运行：
+第一次构建会下载 Boost 1.84.0 和两个架构的 librime SDK，并在本机编译 Boost。要在断网电脑冷启动，可把 `boost_1_84_0.7z`、`rime-1.18.0-Windows-msvc-x86.7z` 和 `rime-1.18.0-Windows-msvc-x64.7z` 放到 `deps/`，把万象 Base 压缩包 `rime-wanxiang-base.zip` 和模型放到 `build/wanxiang/cache/`，再运行 `xmake dist --offline`。
 
-```powershell
-xmake personal-build                 # 编译 x86、x64，制作离线套件
-xmake personal-build --offline       # 只用本地依赖和万象资源缓存
-xmake personal-build --compile-only  # 只编译程序，不准备万象数据
-xmake personal-build --data-only     # 只打资源更新包，不编译程序
-```
-
-安装包、独立资源更新包和配套模型位于 `output/archives`。程序分别位于 `build/windows/x64/release` 和 `build/windows/x86/release`。构建使用预编译的 librime，不需要编译引擎。
-
-第一次构建会下载 Boost 1.84.0 和两个架构的 librime SDK，并在本机编译 Boost。要在断网电脑冷启动，可把 `boost_1_84_0.7z`、`rime-1.18.0-Windows-msvc-x86.7z` 和 `rime-1.18.0-Windows-msvc-x64.7z` 放到 `deps/`，把万象 Base 压缩包 `rime-wanxiang-base.zip` 和模型放到 `build/wanxiang/cache/`，再运行 `xmake personal-build --offline`。
-
-构建完成后，用 `xmake personal-test --suite=versions` 核对两种架构和两个安装包的版本；用 `xmake personal-test --suite=settings` 在隔离目录验证设置应用和部署。
+构建完成后，用 `xmake verify --suite=versions` 核对两种架构和两个安装包的版本；用 `xmake verify --suite=settings` 在隔离目录验证设置应用和部署。
 
 想先试设置而不安装，可在完成构建后启动隔离工作区。「应用」只会部署到指定的测试目录；不要把它指向自己的 Rime 用户目录。
 
@@ -62,9 +62,9 @@ $data = & .\tools\wanxiang\Prepare.ps1 -Offline
 
 配置来自 [amzxyz 等维护的万象 Base v18.2.1](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.2.1)。[万象拼音语法模型](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS) 作者为 amzxyz。资源版本、署名和再分发说明随数据放在 `data/wanxiang-attribution.txt`；资源准备与隔离测试见[资源指南](tools/wanxiang/README.md)。
 
-## 维护个人版
+## 版本维护
 
-**程序和资源分别编号。** 设置窗口标题和 Windows 应用列表显示个人版版本，首版为 `0.1.0`。只修复问题时升补丁号（如 `0.1.1`），增加功能时升次版本号（如 `0.2.0`）。无需每个提交都改版本。
+**程序和资源分别编号。** 设置窗口标题和 Windows 应用列表显示程序版本，首版为 `0.1.0`。只修复问题时升补丁号（如 `0.1.1`），增加功能时升次版本号（如 `0.2.0`）。无需每个提交都改版本。
 
 只改方案、词库或模型时，更新资源包，不改程序版本。「输入与键位」页显示当前资源包编号：本版为 `18.2.1`；同一万象 Base 下第一次更换词库或模型用 `18.2.1-r1`，依次递增。换到新 Base 时从新 Base 的版本号开始。构建时从 [PersonalRelease.props](PersonalRelease.props) 读取版本、上游小狼毫提交和 librime 版本；安装目录也有这份文件，可用来核对程序来源。
 

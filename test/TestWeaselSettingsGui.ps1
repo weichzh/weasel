@@ -295,6 +295,10 @@ Write-Host "Evidence: $run"
 $p = Open-Settings "$run/cancelled"
 try {
     $hwnd = $p.MainWindowHandle
+    $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+    if ($p.MainWindowTitle -cne "小狼毫设置 · 万象 $version") {
+        throw "Unexpected settings title: $($p.MainWindowTitle)"
+    }
     if ([SettingsGuiTest]::IsWindowEnabled((Item 1))) { throw 'Fresh setup picked a layout automatically' }
     Capture 'input'
     Choose 101 1 # Natural Code, by explicit selection.

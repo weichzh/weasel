@@ -1,14 +1,16 @@
-task("personal-deps")
-    set_menu {
-        usage = "xmake personal-deps [--offline]",
-        description = "Prepare Boost and librime for the x86 and x64 personal builds",
-        options = {{nil, "offline", "k", nil, "Use only cached dependencies and local archives"}}
-    }
-    on_run(function()
-        import("personal_deps")
-        personal_deps.prepare()
-    end)
-task_end()
+for _, name in ipairs({"deps", "personal-deps"}) do
+  task(name)
+      set_menu {
+          usage = "xmake " .. name .. " [--offline]",
+          description = "Prepare Boost and librime for x86 and x64",
+          options = {{nil, "offline", "k", nil, "Use only cached dependencies and local archives"}}
+      }
+      on_run(function()
+          import("personal_deps")
+          personal_deps.prepare()
+      end)
+  task_end()
+end
 
 rule("personal.deps")
     on_load(function(target)
@@ -27,7 +29,7 @@ toolchain("personal.v143")
     on_check(function(toolchain)
         import("personal_msvc")
         local selected = personal_msvc.select_v143()
-        local env = assert(selected.envs[toolchain:arch()], "Personal builds support x86 and x64 only.")
+        local env = assert(selected.envs[toolchain:arch()], "Weasel builds support x86 and x64 only.")
         toolchain:config_set("vs", selected.year)
         toolchain:config_set("vcvars", env)
         toolchain:config_set("vs_toolset", env.VCToolsVersion)
