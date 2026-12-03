@@ -1,10 +1,10 @@
 [CmdletBinding()]
-param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split, [switch] $DisplayOnly)
+param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split, [switch] $DisplayOnly, [switch] $SearchOnly)
 if ($Split) { $Trial = $true }
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/PersonalTestBuild.ps1"
 $run = (New-Item -ItemType Directory "$testRepo/build/wanxiang/settings-ui-$([Guid]::NewGuid().ToString('N'))").FullName
-$shared = if (!$DisplayOnly) { & "$testRepo/tools/wanxiang/Prepare.ps1" -Offline }
+$shared = if (!$DisplayOnly -and !$SearchOnly) { & "$testRepo/tools/wanxiang/Prepare.ps1" -Offline }
 $program = New-TestProgram $run $Platform -Settings
 $exe = "$program/WeaselSettings.exe"
 
@@ -23,6 +23,7 @@ public static class SettingsGuiTest {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr w, string l);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageW(IntPtr hwnd, uint msg, IntPtr w, StringBuilder l);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, int flags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     public struct Rect { public int Left, Top, Right, Bottom; }
@@ -123,6 +124,7 @@ function Capture([string] $Name, [IntPtr] $Window = $hwnd) {
     $dpi = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $rect = [SettingsGuiTest+Rect]::new()
     [void][SettingsGuiTest]::GetWindowRect($Window, [ref]$rect)
+    [void][SettingsGuiTest]::RedrawWindow($Window, [IntPtr]::Zero, [IntPtr]::Zero, 0x185)
     $bitmap = [Drawing.Bitmap]::new(($rect.Right - $rect.Left), ($rect.Bottom - $rect.Top))
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
     try {
@@ -174,6 +176,7 @@ function Capture-Trial([string] $Name, [int] $Id) {
     if ([SettingsGuiTest]::SendMessageW($hwnd, 0x8003, [IntPtr]$Id, [IntPtr]::Zero) -ne 1) {
         throw 'Cannot capture trial frame; use an Xmake WeaselSettings build with WEASEL_TRIAL_CAPTURE enabled'
     }
+    [void][SettingsGuiTest]::RedrawWindow($Window, [IntPtr]::Zero, [IntPtr]::Zero, 0x185)
     $bitmap = [Drawing.Bitmap]::new("$run/trial-frame-$Id.bmp")
     try {
         $bitmap.Save("$run/$Name.png", [Drawing.Imaging.ImageFormat]::Png)
@@ -298,9 +301,181 @@ function Open-Settings([string] $User, [switch] $Daily, [string] $Data = $shared
     return $p
 }
 
+function Choose-SettingsScope([string] $Name) {
+    $index = [SettingsGuiTest]::SendMessageW((Item 138), 0x0158, [IntPtr](-1), $Name).ToInt32()
+    if ($index -lt 0) { throw "Missing settings scope: $Name" }
+    Choose 138 $index
+}
+function Test-SettingsSearch {
+    $profile = (New-Item -ItemType Directory "$run/search-user").FullName
+    Set-Content -LiteralPath "$profile/default.custom.yaml" -Encoding utf8 -NoNewline -Value 'patch: {schema_list: [{schema: probe_letters}]}'
+    $scheme = Join-Path $profile "probe_letters.custom.yaml"
+    $schemeYaml = 'patch: {menu/page_size: 6} # 手写方案补丁'
+    Set-Content -LiteralPath $scheme -Value $schemeYaml -Encoding utf8 -NoNewline
+    Add-Content -LiteralPath "$generic/probe_letters.schema.yaml" -Value @"
+speller:
+  algebra:
+    - 'xform/^j$/jj/'
+"@
+    $p = Open-Settings $profile -Daily -Data $generic
+    try {
+        $hwnd = $p.MainWindowHandle
+        $details = Item 147
+        Write-Text 137 '候选数 Rime 全局'
+        if ((Read-Text $details) -notmatch '正在编辑：Rime 全局.*default.custom.yaml') {
+            throw 'Search did not combine keywords or identify the global target'
+        }
+        Click (Item 145)
+        Wait-Until { [SettingsGuiTest]::IsWindowVisible((Item 132)) } 'Global candidate count did not route to its dedicated page'
+
+        Write-Text 137 'MENU/PAGE_SIZE'
+        Choose-SettingsScope '方案 · probe_letters'
+        if ((Read-Text $details) -notmatch 'probe_letters.custom.yaml(?s:.*)覆盖值：6') {
+            throw 'Schema search did not distinguish the user override'
+        }
+        Write-Text 140 '8'
+        Click (Item 141)
+        Wait-Until { (Read-Text $details) -match '待应用：8' } 'Schema scalar was not staged'
+        if ((Get-Content -LiteralPath $scheme -Raw) -cne $schemeYaml) { throw 'Staging wrote the file early' }
+        Capture 'search-scoped-draft'
+
+        Write-Text 137 'speller/algebra'
+        Click (Item 143)
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Missing configuration editor'
+        $dialog = [SettingsGuiTest]::Dialog($p.Id)
+        $path = [SettingsGuiTest]::GetDlgItem($dialog, 221)
+        $edit = [SettingsGuiTest]::GetDlgItem($dialog, 222)
+        if ((Read-Text $path) -cne $scheme -or (Read-Text $edit) -cne $schemeYaml) {
+            throw "Structured setting opened the wrong file or changed its contents: path=$(Read-Text $path); text=$(Read-Text $edit)"
+        }
+        Click ([SettingsGuiTest]::GetDlgItem($dialog, 224))
+        Wait-Until { (Read-Text $edit) -match 'speller/algebra.*xform/\^j\$/jj/' } 'Missing usable patch example'
+        if ((Get-Content -LiteralPath $scheme -Raw) -cne $schemeYaml) { throw 'Inserting an example wrote before Save' }
+        Capture 'search-source-patch' $dialog
+        [void][SettingsGuiTest]::SendMessageW($edit, 0x000c, [IntPtr]::Zero, (Read-Text $edit).Replace('/jj/', '/jjj/'))
+        Click ([SettingsGuiTest]::GetDlgItem($dialog, 1))
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -eq 0 } 'Configuration editor could not save'
+        if ((Get-Content -LiteralPath $scheme -Raw) -notmatch '# 手写方案补丁') { throw 'Saving lost the handwritten comment' }
+
+        Click (Item 143)
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Could not reopen an existing patch'
+        $dialog = [SettingsGuiTest]::Dialog($p.Id)
+        $edit = [SettingsGuiTest]::GetDlgItem($dialog, 222)
+        $selection = [SettingsGuiTest]::SendMessageW($edit, 0x00b0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt32()
+        $start = $selection -band 0xffff
+        $end = ($selection -shr 16) -band 0xffff
+        if ($end -le $start -or (Read-Text $edit).Substring($start, $end - $start) -notmatch 'speller/algebra') {
+            throw 'Editor did not select the existing patch key'
+        }
+        Click ([SettingsGuiTest]::GetDlgItem($dialog, 2))
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -eq 0 } 'Configuration editor did not close'
+        Write-Text 137 'menu/page_size probe_letters'
+        if ((Read-Text $details) -notmatch '待应用：8.*文件已保存') { throw 'File save lost the existing draft or its deployment state' }
+
+        Click (Item 146)
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Missing new application dialog'
+        $dialog = [SettingsGuiTest]::Dialog($p.Id)
+        [void][SettingsGuiTest]::SendMessageW([SettingsGuiTest]::GetDlgItem($dialog, 211), 0x000c, [IntPtr]::Zero, 'Acceptance-Editor.exe')
+        Click ([SettingsGuiTest]::GetDlgItem($dialog, 1))
+        Wait-Until { (Read-Text $details) -match 'acceptance-editor.exe(?s:.*)待应用：true' } 'New application rule was not scoped and staged'
+        Start-Sleep -Milliseconds 250 # Let themed controls finish the activation transition.
+        Capture 'search-new-application'
+        if (Test-Path "$profile/weasel.custom.yaml") { throw 'New application rule wrote before Apply' }
+
+        Click (Item 1)
+        Wait-Until {
+            if (($dialog = [SettingsGuiTest]::Dialog($p.Id)) -ne 0) {
+                throw "Search Apply failed: $(Read-Text ([SettingsGuiTest]::GetDlgItem($dialog, 65535)))"
+            }
+            (Read-Text (Item 121)) -eq '已应用。'
+        } 'Search draft and external change did not deploy together' 95
+        $compiledScheme = Get-Content "$profile/build/probe_letters.schema.yaml" -Raw
+        if ($compiledScheme -notmatch 'page_size: 8' -or $compiledScheme -notmatch 'xform/\^j\$/jjj/' -or
+            (Get-Content "$profile/build/weasel.yaml" -Raw) -notmatch 'acceptance-editor\.exe["]?:(?s:.*?)ascii_mode: true') {
+            throw 'Compiled files did not use the staged scope overrides'
+        }
+        Write-Text 137 'menu/page_size probe_letters'
+        Choose-SettingsScope '所有作用域'
+        if ((Read-Text $details) -notmatch '生效值：8') { throw 'Search did not reload the deployed scalar value' }
+        Choose-SettingsScope '方案 · probe_letters'
+        Write-Text 137 'page_size'
+        Start-Sleep -Milliseconds 250 # Let themed controls finish the enabled-state transition.
+        Capture 'search-deployed-value'
+        Write-Text 137 'speller/algebra'
+        Click (Item 149)
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Missing read-only compiled configuration'
+        $dialog = [SettingsGuiTest]::Dialog($p.Id)
+        $compiledPath = Read-Text ([SettingsGuiTest]::GetDlgItem($dialog, 221))
+        $compiledText = Read-Text ([SettingsGuiTest]::GetDlgItem($dialog, 222))
+        if ($compiledPath -notlike '*\search-user\build\probe_letters.schema.yaml' -or
+            $compiledText -notmatch 'xform/\^j\$/jjj/' -or
+            [SettingsGuiTest]::IsWindowVisible([SettingsGuiTest]::GetDlgItem($dialog, 1))) {
+            throw 'Compiled configuration did not show the deployed rule as read-only'
+        }
+        Click ([SettingsGuiTest]::GetDlgItem($dialog, 2))
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -eq 0 } 'Read-only configuration did not close'
+
+        $frontend = "$profile/weasel.custom.yaml"
+        $frontendText = Get-Content -LiteralPath $frontend -Raw
+        Set-Content -LiteralPath $frontend -Value ($frontendText.Replace('"true"', '"false"')) -Encoding utf8 -NoNewline
+        Wait-Until { (Read-Text (Item 121)) -match '配置文件已保存' -and [SettingsGuiTest]::IsWindowEnabled((Item 1)) } 'External-only save did not enable Apply'
+        Click (Item 1)
+        Wait-Until {
+            if ([SettingsGuiTest]::Dialog($p.Id) -ne 0) { throw 'External-only deployment failed' }
+            (Read-Text (Item 121)) -eq '已应用。'
+        } 'External-only change was not deployed' 95
+        if ((Get-Content "$profile/build/weasel.yaml" -Raw) -notmatch 'acceptance-editor\.exe["]?:(?s:.*?)ascii_mode: false') {
+            throw 'External-only deployment did not update the compiled application rule'
+        }
+
+        Write-Text 137 'menu/page_size probe_letters'
+        Write-Text 140 '9'
+        Click (Item 141)
+        Wait-Until { (Read-Text $details) -match '待应用：9' } 'Could not stage a second scalar change'
+        $externalScheme = (Get-Content -LiteralPath $scheme -Raw).Replace('"8"', '"7"')
+        if ($externalScheme -notmatch '"7"') { throw 'Fixture did not change the overridden numeric value' }
+        Set-Content -LiteralPath $scheme -Value $externalScheme -Encoding utf8 -NoNewline
+        Wait-Until { (Read-Text $details) -match '覆盖值：7(?s:.*)待应用：9' } 'External change hid the conflicting draft'
+        Click (Item 1)
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Same-key conflict was not reported'
+        $dialog = [SettingsGuiTest]::Dialog($p.Id)
+        if ((Read-Text ([SettingsGuiTest]::GetDlgItem($dialog, 65535))) -notmatch 'probe_letters.custom.yaml') {
+            throw 'Conflict did not identify the edited file'
+        }
+        Capture 'search-conflict' $dialog
+        [void][SettingsGuiTest]::PostMessageW($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -eq 0 } 'Conflict dialog did not close'
+        if ((Read-Text $details) -notmatch '待应用：9' -or (Get-Content -LiteralPath $scheme -Raw) -cne $externalScheme) {
+            throw 'Conflict changed the draft or overwrote the external edit'
+        }
+        Click (Item 148)
+        Wait-Until { (Read-Text $details) -match '待应用：—.*文件已保存' } 'Discarding this draft did not clear the conflicting edit'
+        Click (Item 1)
+        Wait-Until { (Read-Text $details) -match '生效值：7' } 'Could not deploy after resolving the conflict' 95
+        Click (Item 142)
+        Wait-Until { (Read-Text $details) -match '待应用：移除覆盖' } 'Could not stage removal of the override'
+        Click (Item 1)
+        Wait-Until {
+            if ([SettingsGuiTest]::Dialog($p.Id) -ne 0) { throw 'Removing the scalar override failed' }
+            (Read-Text $details) -match '覆盖值：无' -and (Read-Text (Item 121)) -eq '已应用。'
+        } 'Removed override did not return to inheritance' 95
+        if ((Get-Content -LiteralPath $scheme -Raw) -notmatch 'jjj/.*# 手写方案补丁') {
+            throw 'Removal changed the unrelated rule or removed its handwritten comment'
+        }
+        Click (Item 2)
+        if (!$p.WaitForExit(5000)) { throw 'Deployed search window did not close' }
+    } finally {
+        if (!$p.HasExited) { $p.Kill() }
+    }
+    Write-Host 'Passed: settings search, scoped values, dedicated page, file editing and compiled preview, application rule, external-only deployment, conflict recovery'
+}
+
+
 Write-Host "Evidence: $run"
 # Exercise the same generic window as a standard (non-Wanxiang) installation.
 $generic = New-GenericSettingsData $run
+if (!$DisplayOnly) { Test-SettingsSearch }
+if ($SearchOnly) { return }
 $p = Open-Settings "$run/display-only" -Daily -Data $generic
 $previousDpi = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
 try {

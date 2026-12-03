@@ -43,6 +43,7 @@
     <Manifest><AdditionalManifestFiles>WeaselSettings.manifest</AdditionalManifestFiles></Manifest>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="SettingIndex.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="Trial.cpp" />
     <ClCompile Include="CandidatePreview.cpp" />

@@ -5,6 +5,7 @@
 
 #include <exception>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -44,6 +45,9 @@ struct Draft {
   Appearance appearance;
   RimeOptions rime;
   std::vector<Word> words;
+  // Pending scalar edits; an absent value removes the local override.
+  std::map<fs::path, std::map<std::string, std::optional<std::string>>>
+      overrides;
   bool operator==(const Draft&) const = default;
 };
 
@@ -59,6 +63,8 @@ struct Profile {
   bool hasWanxiang = false;
   RimeCatalog catalog;
   std::map<std::string, std::string> styleDefaults;
+  // Exact bytes at load time; absent files are valid new override targets.
+  std::map<fs::path, std::optional<std::string>> customSources;
 };
 
 inline constexpr const wchar_t* kLayouts[] = {

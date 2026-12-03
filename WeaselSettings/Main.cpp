@@ -1,4 +1,7 @@
 #include "Settings.h"
+#include "SettingIndex.h"
+#include "PatchYaml.h"
+#include <set>
 #include "Trial.h"
 #include "CandidatePreview.h"
 #include "SkinEditor.h"
@@ -17,7 +20,10 @@
 #include <array>
 #include <charconv>
 #include <fstream>
+#include <iterator>
 #include <memory>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -31,6 +37,8 @@ using namespace settings;
 namespace {
 constexpr UINT kDeployed = WM_APP + 1;
 constexpr UINT kAppearanceChanged = WM_APP + 2;
+constexpr UINT kFocusSearch = WM_APP + 4;
+constexpr UINT_PTR kWatchCustomFiles = 1;
 constexpr int kMinWidth = 710;
 constexpr int kLayoutHeight = 560;
 constexpr int kMinHeight = 490;
@@ -88,7 +96,26 @@ enum Id {
   CheckCounts,
   PreviewMode,
   Diagnostics,
-  Changes
+  Changes,
+  Query,
+  Scope,
+  Results,
+  ScalarValue,
+  StageValue,
+  RemoveValue,
+  OpenSource,
+  OnlyCustom,
+  GoSetting,
+  NewApp,
+  SettingDetails,
+  UnstageValue,
+  ViewEffective,
+  AppName = 211,
+  SourcePath = 221,
+  SourceTextBox,
+  SourceHint,
+  InsertPatch,
+  SourceSaveHint
 };
 
 struct Element {
@@ -242,14 +269,753 @@ class Window {
     return result;
   }
 
+  static LRESULT CALLBACK SearchProc(HWND h,
+                                     UINT message,
+                                     WPARAM w,
+                                     LPARAM l,
+                                     UINT_PTR,
+                                     DWORD_PTR data) {
+    auto& self = *reinterpret_cast<Window*>(data);
+    try {
+      if (message == WM_LBUTTONDOWN && self.page_ != 6)
+        self.Page(6);
+      if (message == WM_GETDLGCODE && w == VK_DOWN)
+        return DLGC_WANTMESSAGE;
+      if (message == WM_KEYDOWN && w == VK_DOWN) {
+        if (self.page_ != 6)
+          self.Page(6);
+        SetFocus(self.results_);
+        return 0;
+      }
+    } catch (const std::exception& error) {
+      self.Status(ErrorText(error), true);
+    }
+    return DefSubclassProc(h, message, w, l);
+  }
+
+  void CreateSearch() {
+    query_ = Control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, Query, -1, 405,
+                     19, 167, 30, true, false, WS_EX_CLIENTEDGE);
+    SetWindowSubclass(query_, SearchProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    SendMessageW(query_, EM_SETCUEBANNER, TRUE,
+                 reinterpret_cast<LPARAM>(L"搜索设置  Ctrl+F"));
+    Label(L"筛选范围", 6, 28, 81, 82);
+    scope_ = Combo(Scope, 6, 114, 75, 283);
+    Button(L"仅看文件覆盖", OnlyCustom, 6, 411, 75, 124, BS_AUTOCHECKBOX);
+    Button(L"添加应用规则…", NewApp, 6, -164, 75, 136);
+    results_ =
+        Control(L"LISTBOX", L"",
+                WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY |
+                    LBS_NOINTEGRALHEIGHT,
+                Results, 6, 28, 115, 654, 208, true, true, WS_EX_CLIENTEDGE);
+    details_ = Control(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, SettingDetails, 6,
+                       28, -229, 654, 89, true);
+    scalar_ = Edit(ScalarValue, 6, 28, -133, 161, 4096);
+    SendMessageW(scalar_, EM_SETCUEBANNER, TRUE,
+                 reinterpret_cast<LPARAM>(L"输入覆盖值"));
+    Button(L"存入草稿", StageValue, 6, 199, -134, 88);
+    Button(L"移除覆盖", RemoveValue, 6, 297, -134, 92);
+    Button(L"前往专用页", GoSetting, 6, 399, -134, 110);
+    Button(L"放弃该项草稿", UnstageValue, 6, 399, -134, 114);
+    Button(L"查看生效配置…", ViewEffective, 6, 28, -134, 149);
+    Button(L"在配置文件中编辑…", OpenSource, 6, -193, -134, 165);
+  }
+
+  using EntryId = std::pair<fs::path, std::string>;
+  static EntryId Identity(const SettingEntry& e) { return {e.file, e.key}; }
+
+  const SettingEntry* SelectedEntry() const {
+    const auto i = SendMessageW(results_, LB_GETCURSEL, 0, 0);
+    return i >= 0 && static_cast<size_t>(i) < visible_.size()
+               ? &entries_[visible_[i]]
+               : nullptr;
+  }
+
+  void LoadIndex() {
+    const auto selected = SelectedEntry();
+    const auto id = selected ? Identity(*selected) : EntryId{};
+    Profile indexProfile = profile_;
+    for (const auto& [file, source] : external_)
+      indexProfile.customSources[file] = source;
+    std::vector<SettingEntry> entries;
+    try {
+      entries = DiscoverSettings(workspace_, indexProfile);
+    } catch (const std::exception& error) {
+      if (external_.empty())
+        throw;
+      entries = DiscoverSettings(workspace_, profile_);
+      Status(L"无法读取已保存的配置：" + ErrorText(error), true);
+    }
+    for (const auto& e : newApps_)
+      if (!std::ranges::any_of(entries, [&](const auto& row) {
+            return Identity(e) == Identity(row);
+          }))
+        entries.push_back(e);
+    entries_ = std::move(entries);
+    std::set<std::wstring> scopes;
+    for (const auto& e : entries_)
+      scopes.insert(e.scope);
+    const auto previous = TextOf(scope_);
+    SendMessageW(scope_, CB_RESETCONTENT, 0, 0);
+    Option(scope_, L"所有作用域");
+    for (const auto& s : scopes)
+      Option(scope_, s.c_str());
+    SelectScope(previous);
+    Filter(id);
+  }
+
+  void SelectScope(const std::wstring& scope) {
+    const auto pos = SendMessageW(scope_, CB_FINDSTRINGEXACT, -1,
+                                  reinterpret_cast<LPARAM>(scope.c_str()));
+    Select(scope_, pos < 0 ? 0 : static_cast<int>(pos));
+  }
+
+  void Filter(std::optional<EntryId> preferred = {}) {
+    if (!preferred)
+      if (const auto e = SelectedEntry())
+        preferred = Identity(*e);
+    auto query = TextOf(query_);
+    CharLowerBuffW(query.data(), static_cast<DWORD>(query.size()));
+    std::wistringstream input(query);
+    const std::vector<std::wstring> terms{
+        std::istream_iterator<std::wstring, wchar_t>(input), {}};
+    const auto scope = TextOf(scope_);
+    const auto scoped = Selection(scope_) > 0;
+    const auto onlyCustom = Button_GetCheck(GetDlgItem(hwnd_, OnlyCustom));
+    SendMessageW(results_, WM_SETREDRAW, FALSE, 0);
+    SendMessageW(results_, LB_RESETCONTENT, 0, 0);
+    visible_.clear();
+    const auto dc = GetDC(results_);
+    const auto font = SelectObject(dc, font_);
+    int extent = 0, selection = 0;
+    for (size_t i = 0; i < entries_.size(); ++i) {
+      const auto& e = entries_[i];
+      if ((scoped && e.scope != scope) || (onlyCustom && !e.overridden))
+        continue;
+      auto line = (e.title.empty() ? L"" : e.title + L"   ") + Wide(e.key) +
+                  (scoped ? L"" : L"   ·   " + e.scope);
+      auto searchable = line + L" " + e.file.wstring() + L" " + e.scope;
+      CharLowerBuffW(searchable.data(), static_cast<DWORD>(searchable.size()));
+      if (!std::ranges::all_of(terms, [&](const auto& term) {
+            return searchable.find(term) != searchable.npos;
+          }))
+        continue;
+      if (preferred && *preferred == Identity(e))
+        selection = static_cast<int>(visible_.size());
+      visible_.push_back(i);
+      SIZE measure{};
+      GetTextExtentPoint32W(dc, line.c_str(), static_cast<int>(line.size()),
+                            &measure);
+      extent = std::max(extent, static_cast<int>(measure.cx));
+      SendMessageW(results_, LB_ADDSTRING, 0,
+                   reinterpret_cast<LPARAM>(line.c_str()));
+    }
+    SelectObject(dc, font);
+    ReleaseDC(results_, dc);
+    SendMessageW(results_, LB_SETHORIZONTALEXTENT, extent + Px(8), 0);
+    SendMessageW(results_, LB_SETCURSEL, selection, 0);
+    SendMessageW(results_, WM_SETREDRAW, TRUE, 0);
+    InvalidateRect(results_, nullptr, TRUE);
+    Detail();
+  }
+
+  static bool InlineEditable(const SettingEntry& entry) {
+    const bool appMode = entry.file == L"weasel.custom.yaml" &&
+                         entry.key.starts_with("app_options/") &&
+                         entry.key.ends_with("/ascii_mode");
+    return entry.scalar && entry.page < 0 &&
+           (appMode || entry.key.find_first_not_of(
+                           "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY"
+                           "Z0123456789-_. /") == std::string::npos);
+  }
+  static std::wstring OneLine(const std::string& value) {
+    if (value.empty())
+      return L"（空字符串）";
+    auto line = Wide(value);
+    std::ranges::replace(line, L'\r', L' ');
+    std::ranges::replace(line, L'\n', L' ');
+    return line.size() > 64 ? line.substr(0, 64) + L"…" : line;
+  }
+
+  std::wstring PendingValue(const SettingEntry& e) const {
+    if (auto file = draft_.overrides.find(e.file);
+        file != draft_.overrides.end())
+      if (auto it = file->second.find(e.key); it != file->second.end())
+        return it->second ? OneLine(*it->second) : L"移除覆盖";
+    if (e.page < 0)
+      return L"—";
+    if (e.file == L"weasel.custom.yaml") {
+      auto patch =
+          AppearancePatch(draft_.appearance, profile_.draft.appearance);
+      if (auto it =
+              std::ranges::find(patch, e.key, &StylePatch::value_type::first);
+          it != patch.end())
+        return OneLine(it->second);
+      return L"—";
+    }
+    const auto& before = profile_.draft.rime;
+    const auto& after = draft_.rime;
+    auto join = [](const std::vector<std::string>& values) {
+      std::string result;
+      for (const auto& value : values) {
+        if (!result.empty())
+          result += ", ";
+        result += value;
+      }
+      return OneLine(result);
+    };
+    if (e.key == "menu/page_size" && before.pageSize != after.pageSize)
+      return after.pageSize ? std::to_wstring(*after.pageSize) : L"移除覆盖";
+    if (e.key == "schema_list" && before.enabledSchemas != after.enabledSchemas)
+      return join(after.enabledSchemas);
+    if (e.key == "switcher/hotkeys" && before.menuHotkeys != after.menuHotkeys)
+      return after.menuHotkeys ? join(*after.menuHotkeys) : L"移除覆盖";
+    for (size_t i = 0; i < kRimeSwitchKeys.size(); ++i)
+      if (e.key ==
+              std::string("ascii_composer/switch_key/") + kRimeSwitchKeys[i] &&
+          before.switchKeys[i] != after.switchKeys[i])
+        return after.switchKeys[i] ? OneLine(*after.switchKeys[i])
+                                   : L"移除覆盖";
+    return L"—";
+  }
+
+  void Detail() {
+    const auto e = SelectedEntry();
+    const bool simple = e && InlineEditable(*e) && !busy_;
+    EnableWindow(scalar_, simple);
+    EnableWindow(GetDlgItem(hwnd_, StageValue), simple);
+    EnableWindow(GetDlgItem(hwnd_, OpenSource), e && !busy_);
+    EnableWindow(GetDlgItem(hwnd_, GoSetting), e && e->page >= 0 && !busy_);
+    std::wstring info = L"没有匹配的设置。请换个关键词或放宽筛选范围。";
+    std::wstring value;
+    bool staged = false, removing = false;
+    if (e) {
+      info =
+          L"正在编辑：" + e->scope + L"   →   " + e->file.wstring() + L"\r\n";
+      info += L"覆盖值：" + (e->custom       ? OneLine(*e->custom)
+                             : e->overridden ? L"见配置文件"
+                                             : L"无");
+      info += L"\r\n待应用：" + PendingValue(*e);
+      if (external_.contains(e->file))
+        info += L"   （文件已保存，待部署）";
+      info += L"\r\n生效值：" +
+              (e->effective  ? OneLine(*e->effective)
+               : !e->scalar  ? L"结构化设置"
+               : e->fallback ? L"未部署 · 源默认值 " + OneLine(*e->fallback)
+                             : L"未找到已部署值");
+      value = Wide(
+          e->custom.value_or(e->effective.value_or(e->fallback.value_or(""))));
+      if (const auto file = draft_.overrides.find(e->file);
+          file != draft_.overrides.end())
+        if (const auto it = file->second.find(e->key);
+            it != file->second.end()) {
+          staged = true;
+          removing = !it->second.has_value();
+          value = Wide(it->second.value_or(""));
+        }
+    }
+    EnableWindow(GetDlgItem(hwnd_, RemoveValue),
+                 simple && e->overridden && !removing);
+    ShowWindow(scalar_, page_ == 6 && simple ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(GetDlgItem(hwnd_, StageValue),
+               page_ == 6 && simple ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(GetDlgItem(hwnd_, RemoveValue),
+               page_ == 6 && simple ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(GetDlgItem(hwnd_, GoSetting),
+               page_ == 6 && e && e->page >= 0 ? SW_SHOWNA : SW_HIDE);
+    const auto unstage = GetDlgItem(hwnd_, UnstageValue);
+    if (page_ == 6 && simple && !staged && GetFocus() == unstage)
+      SetFocus(scalar_);
+    ShowWindow(unstage, page_ == 6 && simple && staged ? SW_SHOWNA : SW_HIDE);
+    const auto view = GetDlgItem(hwnd_, ViewEffective);
+    ShowWindow(view, page_ == 6 && e && !e->scalar ? SW_SHOWNA : SW_HIDE);
+    EnableWindow(view, e && !e->scalar && !busy_ &&
+                           fs::is_regular_file(workspace_.user / L"build" /
+                                               SourceFile(*e)));
+    SetWindowTextW(details_, info.c_str());
+    SetWindowTextW(scalar_, value.c_str());
+    SendMessageW(scalar_, EM_SETMODIFY, FALSE, 0);
+  }
+
+  void StageEntry(bool remove) {
+    const auto e = SelectedEntry();
+    if (!e || !InlineEditable(*e))
+      return;
+    const auto value = Utf8(TextOf(scalar_));
+    if (!remove) {
+      unsigned number = 0;
+      const auto [end, err] =
+          std::from_chars(value.data(), value.data() + value.size(), number);
+      const bool nonnegative = err == std::errc{} &&
+                               end == value.data() + value.size() &&
+                               number <= INT_MAX;
+      if (e->key == "menu/page_size" &&
+          (!nonnegative || number < 1 || number > 10))
+        throw std::runtime_error("每页候选数请输入 1–10。");
+      if (e->key == "show_notifications_time" && !nonnegative)
+        throw std::runtime_error("通知时长请输入非负整数（毫秒）。");
+      const auto boolean = [](const auto& v) {
+        return v == "true" || v == "false";
+      };
+      if ((e->key.ends_with("/ascii_mode") || e->key == "global_ascii" ||
+           boolean(e->custom) || boolean(e->effective) ||
+           boolean(e->fallback)) &&
+          !boolean(value))
+        throw std::runtime_error("布尔设置请输入 true 或 false。");
+    }
+    auto& edits = draft_.overrides[e->file];
+    if ((remove && !e->overridden) || (!remove && e->custom == value))
+      edits.erase(e->key);
+    else
+      edits[e->key] = remove ? std::nullopt : std::optional(value);
+    if (edits.empty())
+      draft_.overrides.erase(e->file);
+    Detail();
+    Update();
+  }
+
+  void UnstageEntry() {
+    if (const auto e = SelectedEntry())
+      if (auto file = draft_.overrides.find(e->file);
+          file != draft_.overrides.end()) {
+        file->second.erase(e->key);
+        if (file->second.empty())
+          draft_.overrides.erase(file);
+        Detail();
+        Update();
+      }
+  }
+  void ExternalChanges() {
+    decltype(external_) changed;
+    for (const auto& [file, before] : profile_.customSources) {
+      auto source = ReadCustomSource(workspace_.user / file);
+      if (source != before)
+        changed.emplace(file, std::move(source));
+    }
+    if (changed == external_)
+      return;
+    external_ = std::move(changed);
+    Update();
+    if (page_ == 6) {
+      const auto edited = SendMessageW(scalar_, EM_GETMODIFY, 0, 0) != 0;
+      const auto text = edited ? TextOf(scalar_) : std::wstring{};
+      const auto e = SelectedEntry();
+      const auto id = e ? Identity(*e) : EntryId{};
+      LoadIndex();
+      if (const auto current = SelectedEntry(); edited && current &&
+                                                id == Identity(*current) &&
+                                                InlineEditable(*current)) {
+        SetWindowTextW(scalar_, text.c_str());
+        SendMessageW(scalar_, EM_SETMODIFY, TRUE, 0);
+      }
+    } else {
+      visible_.clear();
+      entries_.clear();
+    }
+  }
+
+  static INT_PTR CALLBACK AppDialog(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_INITDIALOG) {
+      SetWindowLongPtrW(h, DWLP_USER, l);
+      SendDlgItemMessageW(h, AppName, EM_SETLIMITTEXT, 255, 0);
+      return TRUE;
+    }
+    if (m != WM_COMMAND)
+      return FALSE;
+    if (LOWORD(w) == IDOK) {
+      auto name = TextOf(GetDlgItem(h, AppName));
+      CharLowerBuffW(name.data(), static_cast<DWORD>(name.size()));
+      if (!name.ends_with(L".exe") || name.size() <= 4 ||
+          name.front() == L' ' ||
+          name.find_first_of(L"<>:\"/\\|?*") != name.npos ||
+          std::ranges::any_of(name, [](wchar_t c) { return c < L' '; })) {
+        MessageBoxW(h, L"请输入程序文件名，例如 notepad.exe。", L"应用规则",
+                    MB_OK | MB_ICONWARNING);
+        return TRUE;
+      }
+      *reinterpret_cast<std::wstring*>(GetWindowLongPtrW(h, DWLP_USER)) = name;
+    } else if (LOWORD(w) != IDCANCEL) {
+      return FALSE;
+    }
+    EndDialog(h, LOWORD(w));
+    return TRUE;
+  }
+
+  void NewApplication() {
+    std::wstring name;
+    if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(210), hwnd_,
+                        AppDialog, reinterpret_cast<LPARAM>(&name)) != IDOK)
+      return;
+    const auto scope = L"应用 · " + name;
+    const auto key = "app_options/" + Utf8(name) + "/ascii_mode";
+    const EntryId target{L"weasel.custom.yaml", key};
+    if (!std::ranges::any_of(
+            entries_, [&](const auto& e) { return Identity(e) == target; })) {
+      newApps_.push_back({scope,
+                          L"默认英文输入",
+                          target.first,
+                          key,
+                          {},
+                          std::string("false")});
+      draft_.overrides[target.first][key] = "true";
+      LoadIndex();
+    }
+    SelectScope(scope);
+    Button_SetCheck(GetDlgItem(hwnd_, OnlyCustom), BST_UNCHECKED);
+    SetWindowTextW(query_, L"");
+    Filter(target);
+    SetFocus(scalar_);
+    Update();
+  }
+
+  struct SourceEditor {
+    fs::path path;
+    std::string key;
+    std::optional<std::string> original;
+    std::string example;
+    HFONT font{};
+    bool readOnly = false;
+    ~SourceEditor() {
+      if (font)
+        DeleteObject(font);
+    }
+  };
+
+  static std::string NormalizeNewlines(std::string_view text,
+                                       std::vector<size_t>* offsets = nullptr) {
+    std::string result;
+    for (size_t i = 0; i < text.size(); ++i) {
+      if (offsets)
+        offsets->push_back(i);
+      if (text[i] == '\r') {
+        result += '\n';
+        if (i + 1 < text.size() && text[i + 1] == '\n')
+          ++i;
+      } else {
+        result += text[i];
+      }
+    }
+    if (offsets)
+      offsets->push_back(text.size());
+    return result;
+  }
+
+  static std::wstring EditNewlines(std::string_view text) {
+    auto normalized = Wide(NormalizeNewlines(text));
+    std::wstring result;
+    for (auto c : normalized) {
+      if (c == L'\n')
+        result += L'\r';
+      result += c;
+    }
+    return result;
+  }
+
+  // The Win32 edit control uses CRLF. Restore untouched source spans exactly,
+  // including a BOM and mixed line endings, before writing back to disk.
+  static std::string SourceText(std::string_view original, std::wstring text) {
+    const auto bom = original.starts_with("\xef\xbb\xbf");
+    if (bom)
+      original.remove_prefix(3);
+    std::vector<size_t> offsets;
+    const auto before = NormalizeNewlines(original, &offsets);
+    const auto after = NormalizeNewlines(Utf8(text));
+    size_t prefix = 0, suffix = 0;
+    while (prefix < std::min(before.size(), after.size()) &&
+           before[prefix] == after[prefix])
+      ++prefix;
+    while (suffix < std::min(before.size(), after.size()) - prefix &&
+           before[before.size() - 1 - suffix] ==
+               after[after.size() - 1 - suffix])
+      ++suffix;
+    std::string result = bom ? "\xef\xbb\xbf" : "";
+    result += original.substr(0, offsets[prefix]);
+    const bool crlf = original.find("\r\n") != original.npos;
+    for (auto c : std::string_view(after).substr(
+             prefix, after.size() - prefix - suffix)) {
+      if (c == '\n' && crlf)
+        result += '\r';
+      result += c;
+    }
+    result += original.substr(offsets[before.size() - suffix]);
+    return result;
+  }
+
+  static std::string PatchExample(const Node& node) {
+    if (node.type == YAML_SCALAR_EVENT) {
+      auto encoded = Quote(node.value);
+      for (size_t i = 0; i < encoded.size(); ++i) {
+        std::string_view escaped;
+        switch (encoded[i]) {
+          case '\r':
+            escaped = "\\r";
+            break;
+          case '\n':
+            escaped = "\\n";
+            break;
+          case '\t':
+            escaped = "\\t";
+            break;
+        }
+        if (!escaped.empty())
+          encoded.replace(i++, 1, escaped);
+      }
+      return encoded;
+    }
+    const bool mapping = node.type == YAML_MAPPING_START_EVENT;
+    if (!mapping && node.type != YAML_SEQUENCE_START_EVENT)
+      throw std::runtime_error(
+          "示例包含 YAML 别名，请从方案源文件复制完整规则。");
+    std::string result(1, mapping ? '{' : '[');
+    for (size_t i = 0; i < node.children.size(); ++i) {
+      if (i)
+        result += ", ";
+      result += PatchExample(node.children[i]);
+      if (mapping) {
+        result += ": ";
+        result += PatchExample(node.children[++i]);
+      }
+    }
+    return result + (mapping ? '}' : ']');
+  }
+
+  static std::wstring SourceFile(const SettingEntry& entry) {
+    auto file = entry.file.wstring();
+    file.resize(file.size() - std::wstring_view(L".custom.yaml").size());
+    return file + (file == L"default" || file == L"weasel" ? L".yaml"
+                                                           : L".schema.yaml");
+  }
+
+  std::string ExampleValue(const SettingEntry& entry) const {
+    const auto name = SourceFile(entry);
+    for (const auto& path :
+         {workspace_.user / L"build" / name, workspace_.user / name,
+          workspace_.shared / name}) {
+      if (auto source = ReadCustomSource(path)) {
+        Yaml doc(std::move(*source));
+        if (const auto node = doc.Root().Path(entry.key))
+          return PatchExample(*node);
+      }
+    }
+    return entry.scalar
+               ? Quote(entry.effective.value_or(entry.fallback.value_or("")))
+               : "[]";
+  }
+
+  static std::string PatchLocation(const Node& patch, const std::string& key) {
+    if (patch.Path(key))
+      return key;
+    const auto prefix = key + "/";
+    for (size_t i = 0; i + 1 < patch.children.size(); i += 2)
+      if (patch.children[i].type == YAML_SCALAR_EVENT &&
+          patch.children[i].value.starts_with(prefix))
+        return patch.children[i].value;
+    return {};
+  }
+  static void LocateKey(HWND edit,
+                        const Node& patch,
+                        std::string_view key,
+                        std::string_view source) {
+    for (size_t i = 0; i + 1 < patch.children.size(); i += 2) {
+      const auto& part = patch.children[i];
+      if (part.value == key) {
+        const auto start = EditNewlines(source.substr(0, part.first)).size();
+        const auto end = EditNewlines(source.substr(0, part.last)).size();
+        SendMessageW(edit, EM_SETSEL, start, end);
+        SendMessageW(edit, EM_SCROLLCARET, 0, 0);
+        return;
+      }
+    }
+    for (size_t slash = key.find('/'); slash != key.npos;
+         slash = key.find('/', slash + 1))
+      if (const auto child = patch.Key(key.substr(0, slash));
+          child && child->Path(key.substr(slash + 1))) {
+        LocateKey(edit, *child, key.substr(slash + 1), source);
+        return;
+      }
+  }
+
+  static void SaveSource(const SourceEditor& editor, const std::string& text) {
+    if (ReadCustomSource(editor.path) != editor.original)
+      throw std::runtime_error(
+          "文件已在别处修改。请先复制你的修改，再关闭并重新打开文件以合并。");
+    Yaml checked(text);
+    fs::create_directories(editor.path.parent_path());
+    wchar_t temp[MAX_PATH];
+    if (!GetTempFileNameW(editor.path.parent_path().c_str(), L"wsy", 0, temp))
+      throw std::runtime_error("无法创建配置文件的临时副本。");
+    try {
+      std::ofstream stream(fs::path(temp), std::ios::binary | std::ios::trunc);
+      stream.write(text.data(), static_cast<std::streamsize>(text.size()));
+      stream.close();
+      if (!stream)
+        throw std::runtime_error("无法写入配置文件的临时副本。");
+      if (ReadCustomSource(editor.path) != editor.original)
+        throw std::runtime_error(
+            "文件已在别处修改。请先复制你的修改，再关闭并重新打开文件以合并。");
+      if (!MoveFileExW(temp, editor.path.c_str(),
+                       MOVEFILE_WRITE_THROUGH |
+                           (editor.original ? MOVEFILE_REPLACE_EXISTING : 0)))
+        throw std::runtime_error("无法保存配置文件。");
+    } catch (...) {
+      DeleteFileW(temp);
+      throw;
+    }
+  }
+
+  static INT_PTR CALLBACK SourceDialog(HWND h, UINT m, WPARAM w, LPARAM l) {
+    try {
+      const auto edit = GetDlgItem(h, SourceTextBox);
+      if (m == WM_INITDIALOG) {
+        SetWindowLongPtrW(h, DWLP_USER, l);
+        auto& editor = *reinterpret_cast<SourceEditor*>(l);
+        SetWindowTextW(h,
+                       (L"编辑 " + editor.path.filename().wstring()).c_str());
+        SetDlgItemTextW(h, SourcePath, editor.path.c_str());
+        SendMessageW(edit, EM_SETLIMITTEXT, 0, 0);
+        LOGFONTW font{};
+        const auto dialogFont =
+            reinterpret_cast<HFONT>(SendMessageW(edit, WM_GETFONT, 0, 0));
+        if (GetObjectW(dialogFont, sizeof(font), &font)) {
+          wcscpy_s(font.lfFaceName, L"Consolas");
+          font.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
+          editor.font = CreateFontIndirectW(&font);
+          if (editor.font)
+            SendMessageW(edit, WM_SETFONT,
+                         reinterpret_cast<WPARAM>(editor.font), FALSE);
+        }
+        std::string_view source =
+            editor.original ? std::string_view(*editor.original) : "";
+        if (source.starts_with("\xef\xbb\xbf"))
+          source.remove_prefix(3);
+        SetWindowTextW(edit, EditNewlines(source).c_str());
+        SetFocus(edit);
+        EnableWindow(GetDlgItem(h, InsertPatch), !editor.example.empty());
+        try {
+          const Yaml doc{std::string(source)};
+          if (editor.readOnly) {
+            SendMessageW(edit, EM_SETREADONLY, TRUE, 0);
+            SetDlgItemTextW(h, SourceHint,
+                            (L"部署产物（只读）：" + Wide(editor.key)).c_str());
+            ShowWindow(GetDlgItem(h, IDOK), SW_HIDE);
+            ShowWindow(GetDlgItem(h, InsertPatch), SW_HIDE);
+            ShowWindow(GetDlgItem(h, SourceSaveHint), SW_HIDE);
+            SetDlgItemTextW(h, IDCANCEL, L"关闭");
+            LocateKey(edit, doc.Root(), editor.key, source);
+            return FALSE;
+          }
+          const auto patch = doc.Root().Key("patch");
+          const auto location =
+              patch ? PatchLocation(*patch, editor.key) : std::string{};
+          const bool exists = !location.empty();
+          const auto hint =
+              exists ? L"已定位：" + Wide(location)
+              : editor.example.empty()
+                  ? L"尚无覆盖。请参照方案源文件添加：" + Wide(editor.key)
+                  : L"尚无覆盖。可插入补丁，再按需修改。";
+          SetDlgItemTextW(h, SourceHint, hint.c_str());
+          if (exists)
+            LocateKey(edit, *patch, location, source);
+        } catch (const std::exception&) {
+          SetDlgItemTextW(h, SourceHint, L"文件无法解析。可在这里修正后保存。");
+        }
+        return FALSE;
+      }
+      if (m != WM_COMMAND)
+        return FALSE;
+      const auto& editor =
+          *reinterpret_cast<SourceEditor*>(GetWindowLongPtrW(h, DWLP_USER));
+      if (editor.readOnly) {
+        if (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL) {
+          EndDialog(h, IDCANCEL);
+          return TRUE;
+        }
+        return FALSE;
+      }
+      if (LOWORD(w) == InsertPatch) {
+        Yaml doc(SourceText(editor.original.value_or(""), TextOf(edit)));
+        if (const auto patch = doc.Root().Key("patch");
+            patch && !PatchLocation(*patch, editor.key).empty())
+          throw std::runtime_error("编辑区已有这个键，未插入重复的补丁。");
+        doc.SetPatch(editor.key, editor.example);
+        auto text = doc.Text();
+        if (text.starts_with("\xef\xbb\xbf"))
+          text.erase(0, 3);
+        SetWindowTextW(edit, EditNewlines(text).c_str());
+        SetFocus(edit);
+        LocateKey(edit, *doc.Root().Key("patch"), editor.key, text);
+        SetDlgItemTextW(h, SourceHint,
+                        (L"已插入：" + Wide(editor.key)).c_str());
+        EnableWindow(GetDlgItem(h, InsertPatch), FALSE);
+        return TRUE;
+      }
+      if (LOWORD(w) != IDOK && LOWORD(w) != IDCANCEL)
+        return FALSE;
+      const auto text = SourceText(editor.original.value_or(""), TextOf(edit));
+      if (text != editor.original.value_or("")) {
+        if (LOWORD(w) == IDOK) {
+          SaveSource(editor, text);
+        } else if (MessageBoxW(h, L"放弃未保存的文件修改？", L"编辑配置文件",
+                               MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) !=
+                   IDYES) {
+          return TRUE;
+        }
+      }
+      EndDialog(h, LOWORD(w));
+      return TRUE;
+    } catch (const std::exception& error) {
+      MessageBoxW(h, ErrorText(error).c_str(), L"编辑配置文件",
+                  MB_OK | MB_ICONWARNING);
+      if (m == WM_INITDIALOG)
+        EndDialog(h, IDCANCEL);
+      return TRUE;
+    }
+  }
+
+  void EditFile() {
+    const auto entry = SelectedEntry();
+    if (!entry)
+      return;
+    SourceEditor editor{workspace_.user / entry->file, entry->key};
+    editor.original = ReadCustomSource(editor.path);
+    try {
+      const Yaml doc(editor.original.value_or(""));
+      const auto patch = doc.Root().Key("patch");
+      if (!patch || PatchLocation(*patch, editor.key).empty())
+        editor.example = ExampleValue(*entry);
+    } catch (const std::exception&) {
+      // A malformed file or a source without a self-contained example can
+      // still be repaired by hand.
+    }
+    const auto result =
+        DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(220), hwnd_,
+                        SourceDialog, reinterpret_cast<LPARAM>(&editor));
+    if (result == -1)
+      throw std::runtime_error("无法打开配置文件编辑窗口。");
+    ExternalChanges();
+  }
+
+  void ViewCompiled() {
+    if (const auto entry = SelectedEntry()) {
+      SourceEditor editor{workspace_.user / L"build" / SourceFile(*entry),
+                          entry->key};
+      editor.original = ReadCustomSource(editor.path);
+      if (!editor.original)
+        throw std::runtime_error("没有这一作用域的部署产物。");
+      editor.readOnly = true;
+      if (DialogBoxParamW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(220),
+                          hwnd_, SourceDialog,
+                          reinterpret_cast<LPARAM>(&editor)) == -1)
+        throw std::runtime_error("无法打开生效配置。");
+    }
+  }
   void Create() {
     tabs_ = Control(WC_TABCONTROLW, L"",
                     WS_TABSTOP | WS_CLIPSIBLINGS | TCS_FIXEDWIDTH, Tabs, -1, 28,
-                    18, 465, 36);
+                    18, 368, 36);
     SetWindowSubclass(tabs_, TabPaintProc, 1,
                       reinterpret_cast<DWORD_PTR>(this));
-    if (workspace_.isolated)
-      Label(L"隔离工作区", -1, -216, 28, 95);
+    CreateSearch();
     const wchar_t* pages[] = {L"输入方案", L"外观", L"词与短语", L"快捷键"};
     for (int i = 0; i < std::size(pages); ++i) {
       TCITEMW item{TCIF_TEXT};
@@ -406,6 +1172,7 @@ class Window {
     Fonts();
     Size();
     Page(first_ ? 4 : 0);
+    SetTimer(hwnd_, kWatchCustomFiles, 1000, nullptr);
     Update();
   }
 
@@ -760,7 +1527,9 @@ class Window {
     if (AppearancePage() && page != 1 && page != 5)
       trial_.Close();
     page_ = page;
-    TabCtrl_SetCurSel(tabs_, MainPage());
+    if (page == 6 && entries_.empty())
+      LoadIndex();
+    TabCtrl_SetCurSel(tabs_, page == 6 ? -1 : MainPage());
     for (auto id : {SkinTab, PrefTab})
       SendMessageW(GetDlgItem(hwnd_, id), BM_SETCHECK,
                    (id == SkinTab && page == 1) || (id == PrefTab && page == 5),
@@ -778,6 +1547,8 @@ class Window {
                          ? SW_SHOWNA
                          : SW_HIDE);
     }
+    if (page_ == 6)
+      Detail();
     preview_.Show(AppearancePage());
     if (AppearancePage()) {
       TrialAvailability();
@@ -808,7 +1579,7 @@ class Window {
       SendMessageW(element.hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font),
                    TRUE);
     }
-    TabCtrl_SetItemSize(tabs_, Px(112), Px(32));
+    TabCtrl_SetItemSize(tabs_, Px(90), Px(32));
 
     for (auto handle : {old, oldHeading})
       if (handle)
@@ -921,6 +1692,12 @@ class Window {
       changes.push_back(L"万象上下文学习");
     if (draft_.words != old.words)
       changes.push_back(L"万象个人词表");
+    for (auto& [file, edits] : draft_.overrides)
+      for (auto& [key, value] : edits)
+        changes.push_back(file.wstring() + L" · " + Wide(key) + L"：" +
+                          (value ? Wide(*value) : L"撤销覆盖"));
+    for (const auto& [file, source] : external_)
+      changes.push_back(L"已在文件中保存，待部署：" + file.wstring());
     return changes;
   }
   std::wstring ChangeSummary() const {
@@ -970,13 +1747,14 @@ class Window {
     }
   }
   void Update() {
-    EnableWindow(apply_, !busy_ && !editing_ && !invalidAppearance_ &&
-                             (!WanxiangChanged() || draft_.layout >= 0) &&
-                             (Dirty() || NeedsSetup() || failed_));
+    EnableWindow(
+        apply_, !busy_ && !editing_ && !invalidAppearance_ &&
+                    (!WanxiangChanged() || draft_.layout >= 0) &&
+                    (Dirty() || !external_.empty() || NeedsSetup() || failed_));
     SetWindowTextW(cancel_, Dirty() || editing_ || busy_ ? L"取消" : L"关闭");
     SetWindowTextW(apply_, failed_ ? L"重试" : L"应用");
     EnableWindow(GetDlgItem(hwnd_, Changes),
-                 !busy_ && (Dirty() || NeedsSetup()));
+                 !busy_ && (Dirty() || !external_.empty() || NeedsSetup()));
     if (busy_)
       Status(L"正在应用设置…");
     else if (editing_)
@@ -985,6 +1763,9 @@ class Window {
       Status(L"字号请输入 8–48；间距请输入 0–60。", true);
     else if ((WanxiangChanged() || (first_ && !Dirty())) && draft_.layout < 0)
       Status(L"请选择输入键位。");
+    else if (!external_.empty())
+      Status(Dirty() ? L"草稿和已保存的文件待应用。"
+                     : L"配置文件已保存，点击应用后部署。");
     else if (Dirty() || NeedsSetup())
       Status(L"有 " + std::to_wstring(ChangesPending().size()) +
              L" 项未应用。");
@@ -1038,6 +1819,7 @@ class Window {
   }
 
   void StartApply() {
+    ExternalChanges();
     if (!IsWindowEnabled(apply_))
       return;
     std::optional<Migration> confirmed;
@@ -1079,8 +1861,7 @@ class Window {
           try {
             result->deployed = Load(workspace);
           } catch (const std::exception& error) {
-            result->error =
-                L"设置已应用，但无法重新读取：" + ErrorText(error);
+            result->error = L"设置已应用，但无法重新读取：" + ErrorText(error);
           }
         }
         if (PostMessageW(hwnd, kDeployed, 0,
@@ -1160,8 +1941,14 @@ class Window {
         trial_.Reposition();
         return 0;
       case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE && apply_ && !busy_)
+          ExternalChanges();
         trial_.SetActive(LOWORD(wp) != WA_INACTIVE);
         break;
+      case WM_TIMER:
+        if (wp == kWatchCustomFiles && !busy_ && IsWindowEnabled(hwnd_))
+          ExternalChanges();
+        return 0;
       case WM_SIZE:
         Size();
         InvalidateRect(hwnd_, nullptr, TRUE);
@@ -1201,7 +1988,8 @@ class Window {
       }
       case WM_NOTIFY: {
         auto* notice = reinterpret_cast<NMHDR*>(lp);
-        if (notice->hwndFrom == tabs_ && notice->code == TCN_SELCHANGE)
+        if (notice->hwndFrom == tabs_ && notice->code == TCN_SELCHANGE &&
+            TabCtrl_GetCurSel(tabs_) >= 0)
           Page(TabCtrl_GetCurSel(tabs_));
         if (notice->hwndFrom == list_ && edit_) {
           if (notice->code == LVN_ITEMCHANGED && !refreshingWords_)
@@ -1217,6 +2005,48 @@ class Window {
         if (!apply_ || busy_)
           return 0;
         switch (LOWORD(wp)) {
+          case Query:
+            if (HIWORD(wp) == EN_CHANGE) {
+              if (page_ != 6)
+                Page(6);
+              Filter();
+            }
+            break;
+          case Scope:
+            if (HIWORD(wp) == CBN_SELCHANGE)
+              Filter();
+            break;
+          case OnlyCustom:
+            Filter();
+            break;
+          case Results:
+            if (HIWORD(wp) == LBN_SELCHANGE)
+              Detail();
+            break;
+          case GoSetting:
+            if (const auto e = SelectedEntry(); e && e->page >= 0) {
+              Page(e->page);
+              SetFocus(tabs_);
+            }
+            break;
+          case StageValue:
+            StageEntry(false);
+            break;
+          case RemoveValue:
+            StageEntry(true);
+            break;
+          case UnstageValue:
+            UnstageEntry();
+            break;
+          case ViewEffective:
+            ViewCompiled();
+            break;
+          case OpenSource:
+            EditFile();
+            break;
+          case NewApp:
+            NewApplication();
+            break;
           case IDCANCEL:
             SendMessageW(hwnd_, WM_CLOSE, 0, 0);
             break;
@@ -1376,6 +2206,12 @@ class Window {
         }
         return 0;
 #endif
+      case kFocusSearch:
+        if (page_ != 6)
+          Page(6);
+        SetFocus(query_);
+        SendMessageW(query_, EM_SETSEL, 0, -1);
+        return 0;
       case kAppearanceChanged:
         Restyle();
         return 0;
@@ -1388,6 +2224,11 @@ class Window {
         if (!failed_) {
           migrationPending_ = false;
           profile_ = std::move(*result->deployed);
+          external_.clear();
+          if (page_ != 6) {
+            entries_.clear();
+            visible_.clear();
+          }
           draft_ = profile_.draft;
           SyncControls();
           if (first_ && SendMessageW(layout_, CB_GETCOUNT, 0, 0) <
@@ -1397,12 +2238,17 @@ class Window {
           SetWindowTextW(inputHelp_, L"变更万象的键位，不影响其他输入方案。");
         }
         Busy(false);
+        if (!failed_ && page_ == 6)
+          LoadIndex();
+        else if (page_ == 6)
+          Detail();
         if (finishFirstRun) {
           DestroyWindow(hwnd_);
           return 0;
         }
         if (failed_) {
-          Status(L"应用失败。草稿仍可重试。", true);
+          Status(Dirty() ? L"应用失败。草稿仍可重试。" : L"部署失败，可重试。",
+                 true);
           MessageBoxW(hwnd_, result->error.c_str(), L"未能应用设置",
                       MB_OK | MB_ICONWARNING);
           SetFocus(apply_);
@@ -1413,11 +2259,16 @@ class Window {
         return 0;
       }
       case WM_CLOSE:
-        if (!busy_ &&
-            ((!Dirty() && !editing_) ||
-             MessageBoxW(hwnd_, L"放弃尚未应用的更改？", kTitle,
-                         MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES))
-          DestroyWindow(hwnd_);
+        if (!busy_) {
+          const auto prompt = Dirty() || editing_ ? L"放弃尚未应用的草稿？"
+                              : !external_.empty()
+                                  ? L"配置文件已保存，但尚未部署。关闭窗口？"
+                                  : nullptr;
+          if (!prompt ||
+              MessageBoxW(hwnd_, prompt, kTitle,
+                          MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION) == IDYES)
+            DestroyWindow(hwnd_);
+        }
         return 0;
       case WM_DESTROY:
         preview_.Close();
@@ -1433,6 +2284,11 @@ class Window {
     return DefWindowProcW(hwnd_, message, wp, lp);
   }
 
+  HWND query_{}, scope_{}, results_{}, scalar_{}, details_{};
+  std::vector<SettingEntry> entries_;
+  std::vector<size_t> visible_;
+  std::map<fs::path, std::optional<std::string>> external_;
+  std::vector<SettingEntry> newApps_;
   Workspace workspace_;
   bool first_;
   Profile profile_;
@@ -1558,16 +2414,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     SetFocus(GetDlgItem(hwnd, args.first ? Layout : Tabs));
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-      if (msg.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
-          (msg.wParam == VK_TAB || msg.wParam == VK_PRIOR ||
-           msg.wParam == VK_NEXT) &&
-          IsWindowEnabled(GetDlgItem(hwnd, Tabs))) {
+      if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN &&
+          msg.hwnd == GetDlgItem(hwnd, ScalarValue) &&
+          IsWindowEnabled(msg.hwnd)) {
+        SendMessageW(hwnd, WM_COMMAND, StageValue, 0);
+      } else if (msg.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
+                 msg.wParam == 'F' &&
+                 IsWindowEnabled(GetDlgItem(hwnd, Query))) {
+        SendMessageW(hwnd, kFocusSearch, 0, 0);
+      } else if (msg.message == WM_KEYDOWN && GetKeyState(VK_CONTROL) < 0 &&
+                 (msg.wParam == VK_TAB || msg.wParam == VK_PRIOR ||
+                  msg.wParam == VK_NEXT) &&
+                 IsWindowEnabled(GetDlgItem(hwnd, Tabs))) {
         auto tab = GetDlgItem(hwnd, Tabs);
         const int delta = msg.wParam == VK_PRIOR || GetKeyState(VK_SHIFT) < 0
                               ? TabCtrl_GetItemCount(tab) - 1
                               : 1;
-        TabCtrl_SetCurSel(
-            tab, (TabCtrl_GetCurSel(tab) + delta) % TabCtrl_GetItemCount(tab));
+        const int selected = TabCtrl_GetCurSel(tab);
+        const int count = TabCtrl_GetItemCount(tab);
+        TabCtrl_SetCurSel(tab, selected < 0 ? (delta == 1 ? 0 : count - 1)
+                                            : (selected + delta) % count);
         NMHDR notice{tab, Tabs, TCN_SELCHANGE};
         SendMessageW(hwnd, WM_NOTIFY, Tabs, reinterpret_cast<LPARAM>(&notice));
         SetFocus(tab);

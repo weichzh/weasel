@@ -1,9 +1,32 @@
 #include "PatchYaml.h"
 
+#include <map>
 #include <stdexcept>
 
 namespace settings {
 namespace {
+// A patch key can be a complete path or a path prefix with a mapping value
+// (e.g. "app_options/cmd.exe": {ascii_mode: true}).
+const Node* Descend(const Node& map, std::string_view& path) {
+  for (auto length = path.size();;) {
+    if (auto value = map.Key(path.substr(0, length))) {
+      path.remove_prefix(length == path.size() ? length : length + 1);
+      return value;
+    }
+    if (length == 0 || (length = path.rfind('/', length - 1)) == path.npos)
+      return nullptr;
+  }
+}
+
+std::string KeyText(const std::string& key) {
+  return !key.empty() &&
+                 key.find_first_not_of(
+                     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ01234"
+                     "56789-_./+") == key.npos &&
+                 key != "-" && key != "---"
+             ? key
+             : Quote(key);
+}
 struct Parser {
   yaml_parser_t parser{};
   yaml_event_t event{};
@@ -81,13 +104,11 @@ const Node* Node::Key(std::string_view key) const {
 }
 
 const Node* Node::Path(std::string_view path) const {
-  if (auto direct = Key(path))
-    return direct;
-  const auto slash = path.find('/');
-  if (slash != path.npos)
-    if (auto nested = Key(path.substr(0, slash)))
-      return nested->Path(path.substr(slash + 1));
-  return nullptr;
+  const Node* node = this;
+  do {
+    node = Descend(*node, path);
+  } while (node && !path.empty());
+  return node;
 }
 
 std::string Scalar(const Node* node) {
@@ -96,10 +117,17 @@ std::string Scalar(const Node* node) {
 
 std::string Quote(std::string_view value) {
   std::string result = "\"";
-  for (const char c : value) {
-    if (c == '\\' || c == '"')
-      result += '\\';
-    result += c;
+  for (const unsigned char c : value) {
+    if (c < 0x20 || c == 0x7f) {
+      constexpr char hex[] = "0123456789abcdef";
+      result += "\\x";
+      result += hex[c >> 4];
+      result += hex[c & 15];
+    } else {
+      if (c == '\\' || c == '"')
+        result += '\\';
+      result += static_cast<char>(c);
+    }
   }
   return result + '"';
 }
@@ -112,6 +140,76 @@ Yaml::Yaml(std::string source) : text_(std::move(source)) {
 }
 std::string Yaml::Text() const {
   return bom_ ? "\xef\xbb\xbf" + text_ : text_;
+}
+bool Yaml::CanReplay(const Yaml& updated, std::string_view key) const {
+  // Rime treats each top-level entry under "patch" as one assignment. A
+  // mapping assigned to "menu" replaces the whole menu, even when the editor
+  // is changing just "menu/page_size". Includes and list operators can also
+  // affect a whole branch. Leave those conflicts to the user.
+  const auto covers = [](std::string_view parent, std::string_view child) {
+    return child.starts_with(parent) &&
+           (child.size() == parent.size() || child[parent.size()] == '/');
+  };
+  return SamePatchEntries(updated, [&](std::string_view path) {
+    return covers(path, key) || covers(key, path);
+  });
+}
+
+bool Yaml::SamePatchEntries(
+    const Yaml& updated,
+    const std::function<bool(std::string_view)>& include) const {
+  using Entries = std::map<std::string, std::string_view>;
+  const auto capture = [&](const Yaml& doc, Entries& entries) {
+    const auto collect = [&](const Node& map, bool top) {
+      if (map.type == YAML_NO_EVENT ||
+          (map.type == YAML_SCALAR_EVENT && !map.decorated &&
+           (map.value.empty() || map.value == "~" || map.value == "null")))
+        return true;
+      if (map.type != YAML_MAPPING_START_EVENT || map.decorated)
+        return false;
+      for (size_t i = 0; i < map.children.size(); i += 2) {
+        const auto& name = map.children[i];
+        const auto& value = map.children[i + 1];
+        if (name.type != YAML_SCALAR_EVENT || name.decorated)
+          return false;
+        std::string_view path = name.value;
+        if (top && path == "patch")
+          continue;
+        if (auto at = path.find("/__"); at != path.npos)
+          path = path.substr(0, at);
+        if (path.ends_with("/+") || path.ends_with("/="))
+          path.remove_suffix(2);
+        if (!top && !path.starts_with("__") && path != "<<" && !include(path))
+          continue;
+        const auto opaque = [&](const auto& self, const Node& node) -> bool {
+          if (node.decorated || node.type == YAML_ALIAS_EVENT)
+            return true;
+          for (const auto& child : node.children)
+            if (self(self, child))
+              return true;
+          return false;
+        };
+        if (opaque(opaque, value))
+          return false;
+        const auto* tail = &value;
+        while (!tail->flow && !tail->children.empty())
+          tail = &tail->children.back();
+        if (!entries
+                 .emplace((top ? "root:" : "patch:") + name.value,
+                          std::string_view(doc.text_).substr(
+                              value.first, tail->last - value.first))
+                 .second)
+          return false;
+      }
+      return true;
+    };
+    if (!collect(doc.root_, true))
+      return false;
+    const auto* patch = doc.root_.Key("patch");
+    return !patch || collect(*patch, false);
+  };
+  Entries before, after;
+  return capture(*this, before) && capture(updated, after) && before == after;
 }
 void Yaml::Parse() {
   Parser parser(text_);
@@ -137,7 +235,11 @@ void Yaml::Replace(const Node& node, const std::string& value) {
       node.first == node.last && node.first > 0 && text_[node.first - 1] == ':'
           ? " "
           : "";
-  Edit(node.first, node.last, prefix + value);
+  std::string replacement = prefix + value;
+  if (node.last > node.first && text_[node.last - 1] == '\n')
+    replacement +=
+        node.last > 1 && text_[node.last - 2] == '\r' ? "\r\n" : "\n";
+  Edit(node.first, node.last, replacement);
 }
 void Yaml::Put(const Node& map,
                const std::string& key,
@@ -151,11 +253,13 @@ void Yaml::Put(const Node& map,
       throw std::runtime_error("不能插入带有锚点或标签的行内映射。");
     // Insert before the first entry so a trailing comma stays valid.
     Edit(map.first + 1, map.first + 1,
-         key + ": " + value + (map.children.empty() ? "" : ", "));
+         KeyText(key) + ": " + value + (map.children.empty() ? "" : ", "));
   } else {
     const auto& first = map.children.front();
     Edit(first.first, first.first,
-         key + ": " + value + "\n" + std::string(first.column, ' '));
+         KeyText(key) + ": " + value +
+             (text_.find("\r\n") == text_.npos ? "\n" : "\r\n") +
+             std::string(first.column, ' '));
   }
 }
 void Yaml::Prepend(const Node& list, const std::string& value) {
@@ -284,14 +388,23 @@ void Yaml::ReplaceSequence(const Node& node, const std::string& value) {
   }
 }
 
-void Yaml::RemovePatch(const std::string& key) {
+void Yaml::RemovePatch(const std::string& key, bool inheritScalar) {
   auto map = root_.Key("patch");
+  const auto* patch = map;
   std::string_view remaining = key;
   const Node* pruneMap = nullptr;
   const Node* pruneValue = nullptr;
   const Node* value = nullptr;
   while (map) {
-    if ((value = map->Key(remaining))) {
+    if (map->decorated)
+      throw std::runtime_error("不能编辑带有锚点或标签的覆盖映射。");
+    const auto* nested = Descend(*map, remaining);
+    if (!nested)
+      return;
+    if (remaining.empty()) {
+      value = nested;
+      if (inheritScalar && value->type != YAML_SCALAR_EVENT)
+        throw std::runtime_error("该覆盖不是标量，请在配置文件中编辑。");
       if (map->children.size() == 2 && pruneMap) {
         if (map->decorated || value->decorated ||
             value->type == YAML_ALIAS_EVENT)
@@ -301,21 +414,27 @@ void Yaml::RemovePatch(const std::string& key) {
       }
       break;
     }
-    const auto slash = remaining.find('/');
-    if (slash == remaining.npos)
-      return;
-    const auto* nested = map->Key(remaining.substr(0, slash));
     if (!pruneMap || map->children.size() != 2) {
       pruneMap = map;
       pruneValue = nested;
     }
-    if (nested && nested->decorated)
-      throw std::runtime_error("不能编辑带有锚点或标签的覆盖映射。");
     map = nested;
-    remaining.remove_prefix(slash + 1);
   }
   if (!value)
     return;
+  if (inheritScalar) {
+    bool shadowed = map != patch;
+    for (auto slash = key.find('/'); slash != key.npos;
+         slash = key.find('/', slash + 1)) {
+      const auto ancestor = patch->Key(std::string_view(key).substr(0, slash));
+      shadowed |= ancestor && ancestor != value;
+    }
+    if (shadowed)
+      throw std::runtime_error(
+          "上级映射整体覆盖了继承值。请在配置文件中将需要"
+          "保留的其他项拆成独立路径，再撤销此覆盖：" +
+          key);
+  }
   if (map->decorated || value->decorated || value->type == YAML_ALIAS_EVENT)
     throw std::runtime_error("不能删除带有锚点、标签或别名的覆盖。");
   size_t i = 1;
@@ -353,36 +472,57 @@ void Yaml::RemovePatch(const std::string& key) {
     const auto* tail = value;
     while (!tail->flow && !tail->children.empty())
       tail = &tail->children.back();
-    const auto end = tail->last && text_[tail->last - 1] == '\n'
-                         ? tail->last
-                         : text_.find('\n', tail->last);
-    const auto stop = end == text_.npos ? text_.size() : end;
-    const bool consumedNewline = stop && text_[stop - 1] == '\n';
-    Edit(map->children.size() == 2 ? name.first : name.first - name.column,
-         stop,
-         (map->children.size() == 2 ? std::string("{}") : "") +
-             (consumedNewline ? "\n" : ""));
+    std::string replacement = map->children.size() == 2 ? "{}" : "";
+    const bool endedLine = tail->last && text_[tail->last - 1] == '\n';
+    if (replacement.empty()) {
+      auto end = tail->last;
+      if (!endedLine)
+        end = text_.find_first_not_of(" \t\r", end);
+      if (endedLine || end == text_.npos || text_[end] == '\n') {
+        Edit(name.first - name.column,
+             endedLine           ? end
+             : end == text_.npos ? text_.size()
+                                 : end + 1,
+             "");
+        return;
+      }
+    }
+    if (endedLine)
+      replacement +=
+          tail->last > 1 && text_[tail->last - 2] == '\r' ? "\r\n" : "\n";
+    // Keep the trailing comment and original newline, including on the last
+    // key of a block. Empty blocks remain explicit maps, not YAML nulls.
+    Edit(name.first, tail->last, replacement);
   }
 }
 
 void Yaml::SetPatch(const std::string& key, const std::string& value) {
+  const auto member = KeyText(key) + ": " + value;
   if (root_.type == YAML_NO_EVENT) {
     Edit(text_.size(), text_.size(),
          (text_.empty() || text_.back() == '\n' ? "" : "\n") +
-             std::string("patch: {") + key + ": " + value + "}\n");
+             std::string("patch: {") + member + "}\n");
   } else if (root_.type == YAML_SCALAR_EVENT && root_.value.empty()) {
-    Replace(root_, "{patch: {" + key + ": " + value + "}}\n");
+    Replace(root_, "{patch: {" + member + "}}\n");
   } else if (auto patch = root_.Key("patch")) {
-    if (auto old = patch->Path(key))
-      Replace(*old, value);
-    else if (patch->type == YAML_SCALAR_EVENT &&
-             (patch->value.empty() || patch->value == "null" ||
-              patch->value == "~"))
-      Replace(*patch, "{" + key + ": " + value + "}");
+    std::string_view remaining = key;
+    auto map = patch;
+    while (map) {
+      if (map->decorated)
+        throw std::runtime_error("不能编辑带有锚点或标签的覆盖映射。");
+      map = Descend(*map, remaining);
+      if (map && remaining.empty()) {
+        Replace(*map, value);
+        return;
+      }
+    }
+    if (patch->type == YAML_SCALAR_EVENT &&
+        (patch->value.empty() || patch->value == "null" || patch->value == "~"))
+      Replace(*patch, "{" + member + "}");
     else
       Put(*patch, key, value);
   } else {
-    Put(root_, "patch", "{" + key + ": " + value + "}");
+    Put(root_, "patch", "{" + member + "}");
   }
 }
 }  // namespace settings

@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <ranges>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -358,6 +359,72 @@ struct Change {
   std::string after;
 };
 
+fs::path ConfigFile(fs::path custom) {
+  custom.replace_extension();  // foo.custom.yaml -> foo.custom
+  custom.replace_extension();  // foo.custom -> foo
+  return custom += (custom == L"weasel" || custom == L"default")
+                       ? L".yaml"
+                       : L".schema.yaml";
+}
+
+std::string UnixSecond(fs::file_time_type time) {
+  using namespace std::chrono;
+  return std::to_string(floor<seconds>(clock_cast<system_clock>(time))
+                            .time_since_epoch()
+                            .count());
+}
+
+std::string SourceStamp(const Yaml& compiled, const fs::path& file) {
+  return Scalar(compiled.Root().Path("__build_info/timestamps/" +
+                                     Utf8(file.stem().wstring())));
+}
+
+bool AppearanceKey(std::string_view key) {
+  return key == "style" || key.starts_with("style/") ||
+         key == "preset_color_schemes" ||
+         key.starts_with("preset_color_schemes/") || key == "weasel_skins" ||
+         key.starts_with("weasel_skins/");
+}
+
+void VerifyOverrides(const Workspace& w, const Draft& draft) {
+  if (draft.overrides.empty())
+    return;
+  const auto build = w.user / "build";
+  std::optional<Yaml> defaults;
+  for (const auto& [file, edits] : draft.overrides) {
+    const Yaml custom(Text(w.user / file));
+    auto config = ConfigFile(file);
+    bool active = true;
+    if (config != L"weasel.yaml" && config != L"default.yaml") {
+      if (!defaults)
+        defaults.emplace(Require(build / "default.yaml"));
+      active = HasSchema(SchemaList(*defaults),
+                         Utf8(config.stem().stem().wstring()));
+    }
+    const Yaml compiled(active ? Require(build / config) : "");
+    for (const auto& [key, value] : edits) {
+      const auto* local = Patch(custom, key);
+      const auto* effective = compiled.Root().Path(key);
+      const auto matches = [&](const Node* node) {
+        return node && node->type == YAML_SCALAR_EVENT && node->value == *value;
+      };
+      // An inactive schema has no current compiled output. For inheritance
+      // the compiler resolves includes and schema defaults, not this editor.
+      bool ok =
+          value ? matches(local) && (!active || matches(effective)) : !local;
+      if (!value && active && fs::exists(w.user / file)) {
+        const auto stamp = SourceStamp(compiled, file);
+        if (!stamp.empty() &&
+            stamp != UnixSecond(fs::last_write_time(w.user / file)))
+          ok = false;
+      }
+      if (!ok)
+        throw std::runtime_error("部署后读回不匹配：" + Utf8(file.wstring()) +
+                                 " · " + key);
+    }
+  }
+}
+
 class PendingChanges {
  public:
   const std::optional<std::string>& Source(const fs::path& path) {
@@ -367,9 +434,29 @@ class PendingChanges {
     return sources_.emplace(path, Read(path)).first->second;
   }
   std::string Text(const fs::path& path) { return Source(path).value_or(""); }
+  std::string StagedText(const fs::path& path) {
+    for (const auto& change : changes)
+      if (change.path == path)
+        return change.after;
+    return Text(path);
+  }
+  void VerifySource(const fs::path& path) {
+    const auto change = std::ranges::find(changes, path, &Change::path);
+    const auto actual = Read(path);
+    if (change == changes.end() ? actual != Source(path)
+                                : actual != change->after)
+      throw std::runtime_error("部署期间文件又被修改，请重试：" +
+                               Utf8(path.filename().wstring()));
+  }
   void Stage(const fs::path& path, std::string after) {
     const auto& before = Source(path);
-    if (!before || *before != after)
+    auto existing = std::ranges::find(changes, path, &Change::path);
+    if (before == after) {
+      if (existing != changes.end())
+        changes.erase(existing);
+    } else if (existing != changes.end())
+      existing->after = std::move(after);
+    else
       changes.push_back({path, before, std::move(after)});
   }
 
@@ -379,17 +466,24 @@ class PendingChanges {
   std::map<fs::path, std::optional<std::string>> sources_;
 };
 
-void WriteAtomic(const fs::path& path, const std::string& text,
-                 bool invalidateCachedConfig) {
+void WaitForNewTimestamp(const fs::path& path) {
   // librime stores input mtimes in whole seconds. A second edit within the
   // same tick would otherwise leave a valid-looking but stale build cache.
   using namespace std::chrono;
-  if (invalidateCachedConfig && fs::is_regular_file(path)) {
+  if (fs::is_regular_file(path)) {
     const auto now = fs::file_time_type::clock::now();
     const auto tick = floor<seconds>(fs::last_write_time(path));
     if (tick == floor<seconds>(now))
       std::this_thread::sleep_for(tick + seconds(1) - now);
   }
+}
+
+void WriteAtomic(const fs::path& path,
+                 const std::string& text,
+                 const std::optional<std::string>& expected,
+                 bool invalidateCachedConfig) {
+  if (invalidateCachedConfig)
+    WaitForNewTimestamp(path);
   wchar_t temporary[MAX_PATH];
   if (!GetTempFileNameW(path.parent_path().c_str(), L"wst", 0, temporary))
     throw std::runtime_error("不能在设置目录创建临时文件：" +
@@ -397,9 +491,17 @@ void WriteAtomic(const fs::path& path, const std::string& text,
   std::ofstream stream(fs::path(temporary), std::ios::binary | std::ios::trunc);
   stream.write(text.data(), static_cast<std::streamsize>(text.size()));
   stream.close();
-  if (!stream ||
-      !MoveFileExW(temporary, path.c_str(),
-                   MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+  try {
+    if (Read(path) != expected)
+      throw std::runtime_error("配置在应用期间被其他程序修改：" +
+                               Utf8(path.filename().wstring()));
+  } catch (...) {
+    DeleteFileW(temporary);
+    throw;
+  }
+  if (!stream || !MoveFileExW(temporary, path.c_str(),
+                              (expected ? MOVEFILE_REPLACE_EXISTING : 0) |
+                                  MOVEFILE_WRITE_THROUGH)) {
     DeleteFileW(temporary);
     throw std::runtime_error("不能写入：" + Utf8(path.wstring()));
   }
@@ -457,6 +559,7 @@ std::wstring DeployError(DWORD code) {
 
 std::wstring SaveAndDeploy(const Workspace& w,
                            const std::vector<Change>& changes,
+                           const std::vector<fs::path>& externalFiles,
                            bool appearanceOnly,
                            const std::function<void()>& verify) {
   size_t written = 0;
@@ -464,11 +567,24 @@ std::wstring SaveAndDeploy(const Workspace& w,
   std::wstring failure;
   try {
     fs::create_directories(w.user);
+    // A text editor may have saved in the same second as the preceding
+    // compile. Invalidate only a matching cached timestamp, without rewriting
+    // (or rolling back) any external content.
+    for (const auto& file : externalFiles) {
+      const auto path = w.user / file;
+      if (appearanceOnly || !fs::exists(path) ||
+          std::ranges::find(changes, path, &Change::path) != changes.end())
+        continue;
+      Yaml cached(Text(w.user / "build" / ConfigFile(file)));
+      const auto mtime = fs::last_write_time(path);
+      if (SourceStamp(cached, file) == UnixSecond(mtime)) {
+        WaitForNewTimestamp(path);
+        fs::last_write_time(path, fs::file_time_type::clock::now());
+      }
+    }
     for (const auto& change : changes) {
-      if (Read(change.path) != change.before)
-        throw std::runtime_error("配置在应用期间被其他程序修改，请重试。");
       // Appearance always compiles into an empty staging directory.
-      WriteAtomic(change.path, change.after, !appearanceOnly);
+      WriteAtomic(change.path, change.after, change.before, !appearanceOnly);
       ++written;
     }
     const auto code = Deploy(w, appearanceOnly);
@@ -496,7 +612,8 @@ std::wstring SaveAndDeploy(const Workspace& w,
       if (Read(change.path) != std::optional(change.after))
         throw std::runtime_error("concurrent edit");
       if (change.before)
-        WriteAtomic(change.path, *change.before, !appearanceOnly || appearancePublished);
+        WriteAtomic(change.path, *change.before, change.after,
+                    !appearanceOnly || appearancePublished);
       else if (!DeleteFileW(change.path.c_str()))
         throw std::runtime_error("rollback delete failed");
     } catch (...) {
@@ -593,15 +710,18 @@ Profile Load(const Workspace& w) {
   Profile profile;
   auto& draft = profile.draft;
   profile.hasWanxiang = fs::is_regular_file(w.shared / "wanxiang.schema.yaml");
+  for (const auto* name : {"default.custom.yaml", "weasel.custom.yaml"})
+    profile.customSources.emplace(name, Read(w.user / name));
   if (profile.hasWanxiang) {
-    Yaml main(Text(w.user / kMain));
+    profile.customSources.emplace(kMain, Read(w.user / kMain));
+    Yaml main(profile.customSources.at(kMain).value_or(""));
     auto rules = LayoutRules(main, "base");
     if (!rules.empty())
       draft.layout = LayoutOf(rules.front()->value.substr(
           std::string("wanxiang_algebra:/base/").size()));
     Yaml schema(Require(w.shared / "wanxiang.schema.yaml"));
     draft.context = Context(main, schema).enabled;
-    Yaml custom(Text(w.user / "default.custom.yaml"));
+    Yaml custom(profile.customSources.at("default.custom.yaml").value_or(""));
     Yaml built(Text(w.user / "build" / "default.yaml"));
     Yaml defaults(Require(w.shared / "default.yaml"));
     profile.enabled =
@@ -610,7 +730,7 @@ Profile Load(const Workspace& w) {
         fs::is_regular_file(w.user / "build" / "wanxiang.schema.yaml");
     draft.words = Words(w);
   }
-  Yaml style(Text(w.user / "weasel.custom.yaml"));
+  Yaml style(profile.customSources.at("weasel.custom.yaml").value_or(""));
   Yaml builtStyle(Text(w.user / "build" / "weasel.yaml"));
   Yaml personal(Text(w.shared / "personal-style.yaml"));
   Yaml frontend(Require(w.shared / "weasel.yaml"));
@@ -647,6 +767,17 @@ Profile Load(const Workspace& w) {
   appearance.pagingOnScroll = get("style/paging_on_scroll") == "true";
   appearance.autoReverse = get("style/vertical_auto_reverse") == "true";
   LoadRimeOptions(w, draft.rime, profile.catalog);
+  for (const auto& [file, snapshot] : profile.customSources)
+    if (Read(w.user / file) != snapshot)
+      throw std::runtime_error("读取期间文件被修改，请重新加载：" +
+                               Utf8(file.wstring()));
+  for (const auto& schema : profile.catalog.schemas) {
+    if (schema.missingSource)
+      continue;
+    auto file = fs::u8path(schema.id + ".custom.yaml");
+    if (!profile.customSources.contains(file))
+      profile.customSources.emplace(file, Read(w.user / file));
+  }
   return profile;
 }
 
@@ -896,6 +1027,92 @@ std::wstring Apply(const Workspace& w,
                                    draft.layout != original.draft.layout ||
                                    draft.context != original.draft.context ||
                                    draft.words != original.draft.words;
+    const auto stylePatch =
+        AppearancePatch(draft.appearance, original.draft.appearance);
+    std::map<fs::path, std::vector<std::string>> affected;
+    bool hasAppearance = !stylePatch.empty();
+    bool fullDeploy = configureWanxiang || draft.rime != original.draft.rime;
+    for (const auto& [key, value] : stylePatch)
+      affected["weasel.custom.yaml"].push_back(key);
+    const auto& previousRime = original.draft.rime;
+    auto& global = affected["default.custom.yaml"];
+    if (configureWanxiang ||
+        previousRime.enabledSchemas != draft.rime.enabledSchemas)
+      global.emplace_back("schema_list");
+    if (previousRime.pageSize != draft.rime.pageSize)
+      global.emplace_back("menu/page_size");
+    if (previousRime.menuHotkeys != draft.rime.menuHotkeys)
+      global.emplace_back("switcher/hotkeys");
+    for (size_t i = 0; i < kRimeSwitchKeys.size(); ++i)
+      if (previousRime.switchKeys[i] != draft.rime.switchKeys[i])
+        global.emplace_back(std::string("ascii_composer/switch_key/") +
+                            kRimeSwitchKeys[i]);
+    auto wordsChanged = [&](bool fixed) {
+      const auto group = std::views::filter(
+          [fixed](const Word& word) { return word.fixed == fixed; });
+      return !std::ranges::equal(draft.words | group,
+                                 original.draft.words | group);
+    };
+    const bool setLayout =
+        configureWanxiang &&
+        (draft.layout != original.draft.layout || !original.enabled);
+    const bool setContext =
+        configureWanxiang && (draft.context != original.draft.context ||
+                              original.draft.layout < 0 || !original.enabled);
+    if (setLayout)
+      for (size_t i = 0; i < 3; ++i)
+        affected[kSchemaFiles[i]].push_back("speller/algebra");
+    if (setContext)
+      affected[kMain].push_back("switches");
+    if (wordsChanged(true)) {
+      affected[kMain].push_back("custom_phrase/dictionary");
+      affected["wanxiang_phrase.custom.yaml"].push_back(
+          "translator/dictionary");
+    }
+    if (wordsChanged(false))
+      affected[kMain].push_back("translator/packs");
+    for (const auto& [file, edits] : draft.overrides) {
+      if (!original.customSources.contains(file) || file != file.filename())
+        throw std::runtime_error("配置文件不属于当前工作区。");
+      for (const auto& [key, value] : edits) {
+        affected[file].push_back(key);
+        if (file == L"weasel.custom.yaml" && AppearanceKey(key))
+          hasAppearance = true;
+        else
+          fullDeploy = true;
+      }
+    }
+    std::vector<fs::path> external;
+    for (const auto& [file, before] : original.customSources) {
+      const auto& current = pending.Source(w.user / file);
+      if (current == before)
+        continue;
+      external.push_back(file);
+      const Yaml latest(current.value_or(""));
+      const Yaml previous(before.value_or(""));
+      if (file == L"weasel.custom.yaml" &&
+          previous.SamePatchEntries(
+              latest, [](std::string_view key) { return !AppearanceKey(key); }))
+        hasAppearance = true;
+      else
+        fullDeploy = true;
+      if (auto it = affected.find(file);
+          it != affected.end() && !it->second.empty()) {
+        for (const auto& key : it->second)
+          if ((before && !current) || !previous.CanReplay(latest, key)) {
+            const auto generic = draft.overrides.find(file);
+            return L"文件已在窗口外修改：" + file.wstring() + L" · " +
+                   Wide(key) +
+                   (generic != draft.overrides.end() &&
+                            generic->second.contains(key)
+                        ? L"。可选择「放弃该项草稿」保留文件中的设置，或对照文"
+                          L"件"
+                          L"处理冲突后重试。其他草稿仍保留。"
+                        : L"。请撤销该项设置以保留文件中的修改，或对照文件处理"
+                          L"冲突后重试。");
+          }
+      }
+    }
     Migration migration;
     Yaml selection(pending.Text(w.user / "default.custom.yaml"));
     if (configureWanxiang) {
@@ -906,7 +1123,7 @@ std::wstring Apply(const Workspace& w,
 
       if (draft.layout < 0 || draft.layout >= std::size(kLayouts))
         return L"请先选择实际使用的输入键位。";
-      if (draft.layout != original.draft.layout || !original.enabled) {
+      if (setLayout) {
         const auto layout = Utf8(kLayouts[draft.layout]);
         Yaml algebra(Require(w.shared / "wanxiang_algebra.yaml"));
         for (size_t i = 0; i < kSchemaFiles.size(); ++i) {
@@ -984,19 +1201,11 @@ std::wstring Apply(const Workspace& w,
       else if (!HasId(draft.rime.enabledSchemas, "wanxiang"))
         return L"正在修改万象配置。请在方案列表中启用万象，或撤销万象更改。";
 
-      if (draft.context != original.draft.context ||
-          original.draft.layout < 0 || !original.enabled)
+      if (setContext)
         SetContext(main, schema, draft.context);
 
       for (bool fixed : {true, false}) {
-        auto select = [fixed](const std::vector<Word>& words) {
-          std::vector<Word> selected;
-          for (const auto& word : words)
-            if (word.fixed == fixed)
-              selected.push_back(word);
-          return selected;
-        };
-        if (select(draft.words) == select(original.draft.words))
+        if (!wordsChanged(fixed))
           continue;
         auto path =
             w.user / (std::string(fixed ? kFixed : kNames) + ".dict.yaml");
@@ -1034,18 +1243,42 @@ std::wstring Apply(const Workspace& w,
     StageRimeOptions(w, original.draft.rime, draft.rime, selection);
     if (!selection.Text().empty())
       pending.Stage(w.user / "default.custom.yaml", selection.Text());
-    const auto stylePatch =
-        AppearancePatch(draft.appearance, original.draft.appearance);
     if (!stylePatch.empty()) {
       Yaml style(pending.Text(w.user / "weasel.custom.yaml"));
       for (const auto& [key, value] : stylePatch)
         style.SetPatch(key, Quote(value));
       pending.Stage(w.user / "weasel.custom.yaml", style.Text());
     }
-    const bool appearanceOnly = !stylePatch.empty() && !configureWanxiang &&
-                                draft.rime == original.draft.rime;
-    return SaveAndDeploy(w, pending.changes, appearanceOnly, [&] {
+    for (const auto& [file, edits] : draft.overrides) {
+      const auto path = w.user / file;
+      const auto staged = pending.StagedText(path);
+      Yaml doc(staged);
+      if (const auto previous = pending.Text(path); previous != staged) {
+        const Yaml unedited(previous);
+        for (const auto& [key, value] : edits) {
+          const auto* local = Patch(doc, key);
+          if (!unedited.CanReplay(doc, key) &&
+              (value ? !local || local->type != YAML_SCALAR_EVENT ||
+                           local->value != *value
+                     : local != nullptr))
+            throw std::runtime_error("此设置与专用设置页的修改冲突：" + key);
+        }
+      }
+      for (const auto& [key, value] : edits) {
+        if (value)
+          doc.SetPatch(key, Quote(*value));
+        else
+          doc.RemovePatch(key, true);
+      }
+      if (doc.Text() != staged)
+        pending.Stage(path, doc.Text());
+    }
+    const bool appearanceOnly = hasAppearance && !fullDeploy;
+    return SaveAndDeploy(w, pending.changes, external, appearanceOnly, [&] {
+      for (const auto& [file, before] : original.customSources)
+        pending.VerifySource(w.user / file);
       VerifyRimeOptions(w, original.draft.rime, draft.rime);
+      VerifyOverrides(w, draft);
       const auto compiled = w.user / "build";
       if (configureWanxiang) {
         Yaml defaultConfig(Require(compiled / "default.yaml"));
@@ -1058,8 +1291,7 @@ std::wstring Apply(const Workspace& w,
           throw std::runtime_error(
               "部署产物中的方案清单与迁移不一致。请检查是否还有其他方案列表规则"
               "。");
-        if (draft.context != original.draft.context ||
-            original.draft.layout < 0 || !original.enabled) {
+        if (setContext) {
           Yaml compiledSchema(Require(compiled / "wanxiang.schema.yaml"));
           const auto* switches = compiledSchema.Root().Key("switches");
           const auto index = ContextIndex(switches);

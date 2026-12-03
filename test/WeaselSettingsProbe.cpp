@@ -92,6 +92,152 @@ void ApplyOrThrow(const Workspace& w,
     throw std::runtime_error(Utf8(result));
 }
 
+void ScopedOverrides(Workspace w) {
+  w.user += L"-scopes";
+  CheckWorkspace(w);
+  Check(fs::create_directory(w.user), "scoped probe needs a new directory");
+  const fs::path frontend = "weasel.custom.yaml";
+  const fs::path letters = "probe_letters.custom.yaml";
+  const fs::path symbols = "probe_symbols.custom.yaml";
+  const std::string count = "menu/page_size";
+  const std::string app = "app_options/cmd.exe/ascii_mode";
+  Yaml multiline(
+      "patch:\r\n  tooltip: |\r\n    原文\r\n  unknown: 1 # keep\r\n");
+  multiline.SetPatch("tooltip", Quote("新\n说明"));
+  Check(Scalar(multiline.Root().Path("patch/tooltip")) == "新\n说明" &&
+            multiline.Text().ends_with("\r\n  unknown: 1 # keep\r\n"),
+        "replacing a multiline scalar damaged the following entry");
+  Yaml shadow("patch: {menu: {page_size: 8, other: 1}}");
+  bool refused = false;
+  try {
+    shadow.RemovePatch(count, true);
+  } catch (const std::runtime_error&) {
+    refused = true;
+  }
+  Check(refused && shadow.Text() == "patch: {menu: {page_size: 8, other: 1}}",
+        "nested map replacement silently hid an inherited value");
+  const auto compiled = [&](const fs::path& file, const std::string& key) {
+    Yaml doc(Read(w.user / "build" / file));
+    return Scalar(doc.Root().Path(key));
+  };
+  Write(w.user / "default.custom.yaml",
+        "patch: {schema_list: [{schema: probe_letters}]}\n");
+  // A partially flattened path is common in hand-written patches.
+  Write(w.user / frontend,
+        "patch:\n  app_options/cmd.exe: {ascii_mode: true}"
+        " # existing app\n  keep: preserved\n");
+  auto source = Load(w);
+  auto draft = source.draft;
+  draft.appearance.points++;
+  draft.overrides[frontend]["style/font_face"] = "Font #1";
+  ApplyOrThrow(w, source, draft);
+  Check(!fs::exists(w.user / "build/default.yaml") &&
+            compiled("weasel.yaml", "style/font_face") == "Font #1",
+        "generic and dedicated style edits did not refresh together");
+  source = Load(w);
+  const auto fontPatch = Read(w.user / frontend);
+  auto externalFont = fontPatch;
+  externalFont.replace(externalFont.find("Font #1"), 7, "Font #2");
+  Write(w.user / frontend, externalFont);
+  ApplyOrThrow(w, source, source.draft);
+  Check(!fs::exists(w.user / "build/default.yaml") &&
+            compiled("weasel.yaml", "style/font_face") == "Font #2",
+        "style-only edits saved outside the draft should only refresh "
+        "appearance");
+
+  source = Load(w);
+  draft = source.draft;
+  draft.overrides[frontend][app] = "false";
+  ApplyOrThrow(w, source, draft);
+  Check(fs::is_regular_file(w.user / "build/default.yaml") &&
+            compiled("weasel.yaml", app) == "false" &&
+            compiled("weasel.yaml", "app_options/conhost.exe/ascii_mode") ==
+                "true" &&
+            Read(w.user / frontend).find("# existing app") != std::string::npos,
+        "per-application behavior needs full deployment");
+
+  source = Load(w);
+  draft = source.draft;
+  draft.rime.pageSize = 6;
+  draft.overrides[letters][count] = "9";
+  draft.overrides[symbols][count] = "7";
+  const std::string externalRules =
+      "\xef\xbb\xbf# personal rules\r\npatch:\r\n"
+      "  speller/algebra: [derive/a/b/] # preserve this raw rule\r\n";
+  Write(w.user / letters, externalRules);
+  ApplyOrThrow(w, source, draft);
+  auto saved = Load(w);
+  Check(
+      saved.draft.overrides.empty() && saved.draft.rime.pageSize == 6 &&
+          saved.customSources.at(letters) == Read(w.user / letters) &&
+          compiled("probe_letters.schema.yaml", count) == "9" &&
+          compiled("default.yaml", count) == "6" &&
+          !fs::exists(w.user / "build/probe_symbols.schema.yaml") &&
+          Read(w.user / symbols).find("7") != std::string::npos &&
+          Read(w.user / letters)
+              .starts_with("\xef\xbb\xbf# personal rules\r\n") &&
+          Read(w.user / letters)
+                  .find("speller/algebra: [derive/a/b/]"
+                        " # preserve this raw rule\r\n") != std::string::npos,
+      "global, active and inactive schema overrides or external merge failed");
+
+  draft = saved.draft;
+  draft.overrides[letters][count] = std::nullopt;
+  draft.overrides[frontend][app] = std::nullopt;
+  const auto oldFrontend = Read(w.user / frontend);
+  for (const auto& conflicting : std::vector<std::string>{
+           "patch: {menu/page_size: 8}\n", "patch: {menu: {page_size: 8}}\n",
+           *saved.customSources.at(letters) + "  menu/page_size/child: 8\n"}) {
+    Write(w.user / letters, conflicting);
+    const auto error = Apply(w, saved, draft);
+    Check(error.find(L"menu/page_size") != error.npos &&
+              error.find(L"放弃该项草稿") != error.npos &&
+              Read(w.user / letters) == conflicting &&
+              Read(w.user / frontend) == oldFrontend,
+          "conflicting key, parent or child did not stop the entire apply");
+  }
+  Write(w.user / letters, *saved.customSources.at(letters));
+  ApplyOrThrow(w, saved, draft);
+  Check(compiled("probe_letters.schema.yaml", count) == "6" &&
+            compiled("weasel.yaml", app) == "true" &&
+            Read(w.user / letters) == externalRules &&
+            Read(w.user / frontend).find("app_options") == std::string::npos,
+        "removing an override did not restore effective inherited values");
+
+  // Reproduce two saves in one Rime timestamp tick deterministically.
+  source = Load(w);
+  draft = source.draft;
+  draft.appearance.points++;
+  const auto tick = fs::last_write_time(w.user / letters);
+  const std::string external = "patch: {menu/page_size: 4} # saved in editor\n";
+  Write(w.user / letters, external);
+  fs::last_write_time(w.user / letters, tick);
+  ApplyOrThrow(w, source, draft);
+  Check(Read(w.user / letters) == external &&
+            compiled("probe_letters.schema.yaml", count) == "4",
+        "style-only draft ignored pending external schema changes");
+
+  Workspace retry = w;
+  retry.user += L"-retry";
+  CheckWorkspace(retry);
+  Check(fs::create_directory(retry.user), "retry probe needs a new directory");
+  Write(retry.user / "default.custom.yaml",
+        "patch: {schema_list: [{schema: probe_letters}]}\n");
+  Write(retry.user / "logs", "blocks deployment");
+  source = Load(retry);
+  draft = source.draft;
+  draft.overrides[frontend][app] = "false";
+  Check(!Apply(retry, source, draft).empty() &&
+            !fs::exists(retry.user / frontend),
+        "failed deployment did not restore the scoped override");
+  fs::remove(retry.user / "logs");
+  ApplyOrThrow(retry, source, draft);
+  const Yaml retried(Read(retry.user / "build/weasel.yaml"));
+  Check(Scalar(retried.Root().Path(app)) == "false", "retry lost scoped edit");
+  std::cout << "Passed: scoped deployment, external merge/conflicts, "
+               "inheritance and retry\n";
+}
+
 int wmain(int argc, wchar_t** argv) {
   try {
     if (argc == 5 && std::wstring_view(argv[4]) == L"/trial") {
@@ -206,6 +352,7 @@ int wmain(int argc, wchar_t** argv) {
             "inherit left an override");
       std::cout << "Passed: named personal skin with dark-mode metrics, scheme "
                    "ordering, menu keys, page size and inheritance\n";
+      ScopedOverrides(w);
       return 0;
     }
     Check(argc == 4, "usage: SettingsProbe SHARED USER DEPLOYER");
