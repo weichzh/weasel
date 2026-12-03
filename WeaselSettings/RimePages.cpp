@@ -64,8 +64,8 @@ struct Page {
   void Init() const {
     if (kind == RimePage::Schemas) {
       Add(Schemes, L"LISTBOX", L"",
-          WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
-          WS_EX_CLIENTEDGE);
+          WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT |
+              LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | WS_BORDER);
       Add(Toggle, L"BUTTON", L"启用", WS_TABSTOP);
       Add(Up, L"BUTTON", L"上移", WS_TABSTOP);
       Add(Down, L"BUTTON", L"下移", WS_TABSTOP);
@@ -73,7 +73,7 @@ struct Page {
     }
     Add(MenuLabel, L"STATIC",
         L"方案菜单快捷键（空格分隔，例如 Control+grave F4）", 0);
-    Add(MenuEdit, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE);
+    Add(MenuEdit, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | WS_BORDER);
     Add(MenuReset, L"BUTTON", L"恢复继承", WS_TABSTOP);
     for (int i = 0; i < static_cast<int>(kRimeSwitchKeys.size()); ++i) {
       Add(KeyLabel + 20 * i, L"STATIC", kKeyNames[i], 0);
@@ -84,8 +84,8 @@ struct Page {
     Add(BindingSchema, L"COMBOBOX", L"",
         WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST);
     Add(BindingRows, L"EDIT", L"",
-        WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-        WS_EX_CLIENTEDGE);
+        WS_TABSTOP | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY |
+            WS_BORDER);
     Add(System, L"BUTTON", L"Windows 键盘设置", WS_TABSTOP);
   }
 
@@ -360,6 +360,8 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                  brush ? brush : GetSysColorBrush(COLOR_BTNFACE));
         return 1;
       }
+      case WM_DRAWITEM:
+        return SendMessageW(GetParent(hwnd), msg, wp, lp);
       case WM_CTLCOLORSTATIC:
         if (reinterpret_cast<HWND>(lp) != page->Item(BindingRows))
           return SendMessageW(GetParent(hwnd), msg, wp, lp);

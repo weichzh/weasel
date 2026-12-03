@@ -39,7 +39,8 @@ constexpr UINT kDeployed = WM_APP + 1;
 constexpr UINT kAppearanceChanged = WM_APP + 2;
 constexpr UINT kFocusSearch = WM_APP + 4;
 constexpr UINT_PTR kWatchCustomFiles = 1;
-constexpr int kMinWidth = 710;
+constexpr int kRailWidth = 150;
+constexpr int kMinWidth = 710 + kRailWidth;
 constexpr int kLayoutHeight = 560;
 constexpr int kMinHeight = 490;
 constexpr wchar_t kWindowClass[] = L"WeaselSettings";
@@ -200,8 +201,9 @@ class Window {
 
   HWND
   Edit(int id, int page, int x, int y, int width, int limit, DWORD style = 0) {
-    auto edit = Control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL | style, id,
-                        page, x, y, width, 28, false, false, WS_EX_CLIENTEDGE);
+    auto edit =
+        Control(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL | style,
+                id, page, x, y, width, 32);
     SendMessageW(edit, EM_SETLIMITTEXT, limit, 0);
     return edit;
   }
@@ -212,9 +214,9 @@ class Window {
               int x,
               int y,
               int width,
-              DWORD style = BS_PUSHBUTTON) {
+              DWORD style = BS_OWNERDRAW) {
     return Control(WC_BUTTONW, text, WS_TABSTOP | style, id, page, x, y, width,
-                   30);
+                   32);
   }
 
   static void Option(HWND combo, const wchar_t* label) {
@@ -234,41 +236,6 @@ class Window {
     return text;
   }
 
-  static LRESULT CALLBACK TabPaintProc(HWND hwnd,
-                                       UINT message,
-                                       WPARAM wp,
-                                       LPARAM lp,
-                                       UINT_PTR,
-                                       DWORD_PTR data) {
-    const auto& self = *reinterpret_cast<Window*>(data);
-    if (message == WM_PAINT || message == WM_PRINTCLIENT) {
-      PAINTSTRUCT paint{};
-      const HDC dc = message == WM_PAINT ? BeginPaint(hwnd, &paint)
-                                         : reinterpret_cast<HDC>(wp);
-      RECT client;
-      GetClientRect(hwnd, &client);
-      FillRect(dc, &client, self.Surface());
-      const auto font = SelectObject(dc, self.font_);
-      for (int i = 0; i < TabCtrl_GetItemCount(hwnd); ++i) {
-        RECT bounds{};
-        if (TabCtrl_GetItemRect(hwnd, i, &bounds))
-          self.DrawTab(dc, bounds, i,
-                       GetFocus() == hwnd && i == self.MainPage());
-      }
-      SelectObject(dc, font);
-      if (message == WM_PAINT)
-        EndPaint(hwnd, &paint);
-      return 0;
-    }
-    if (message == WM_ERASEBKGND)
-      return TRUE;
-    const auto result = DefSubclassProc(hwnd, message, wp, lp);
-    if (message == WM_SETFOCUS || message == WM_KILLFOCUS ||
-        message == WM_ENABLE)
-      InvalidateRect(hwnd, nullptr, FALSE);
-    return result;
-  }
-
   static LRESULT CALLBACK SearchProc(HWND h,
                                      UINT message,
                                      WPARAM w,
@@ -279,9 +246,24 @@ class Window {
     try {
       if (message == WM_LBUTTONDOWN && self.page_ != 6)
         self.Page(6);
-      if (message == WM_GETDLGCODE && w == VK_DOWN)
+      if (self.page_ == 6 && (w == VK_RETURN || w == VK_ESCAPE)) {
+        if (message == WM_GETDLGCODE)
+          return DLGC_WANTMESSAGE;
+        if (message == WM_KEYDOWN) {
+          if (w == VK_ESCAPE) {
+            self.Page(self.previousPage_);
+            SetFocus(self.tabs_);
+          } else if (const auto e = self.SelectedEntry(); e && e->page >= 0) {
+            SendMessageW(self.hwnd_, WM_COMMAND, GoSetting, 0);
+          } else {
+            SetFocus(self.results_);
+          }
+          return 0;
+        }
+      }
+      if (h == self.query_ && message == WM_GETDLGCODE && w == VK_DOWN)
         return DLGC_WANTMESSAGE;
-      if (message == WM_KEYDOWN && w == VK_DOWN) {
+      if (h == self.query_ && message == WM_KEYDOWN && w == VK_DOWN) {
         if (self.page_ != 6)
           self.Page(6);
         SetFocus(self.results_);
@@ -294,20 +276,22 @@ class Window {
   }
 
   void CreateSearch() {
-    query_ = Control(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, Query, -1, 405,
-                     19, 167, 30, true, false, WS_EX_CLIENTEDGE);
+    query_ = Control(L"EDIT", L"", WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
+                     Query, -1, 12, 69, 126, 32, false, false, 0);
     SetWindowSubclass(query_, SearchProc, 1, reinterpret_cast<DWORD_PTR>(this));
     SendMessageW(query_, EM_SETCUEBANNER, TRUE,
-                 reinterpret_cast<LPARAM>(L"搜索设置  Ctrl+F"));
+                 reinterpret_cast<LPARAM>(L"搜索  Ctrl+F"));
     Label(L"筛选范围", 6, 28, 81, 82);
     scope_ = Combo(Scope, 6, 114, 75, 283);
     Button(L"仅看文件覆盖", OnlyCustom, 6, 411, 75, 124, BS_AUTOCHECKBOX);
     Button(L"添加应用规则…", NewApp, 6, -164, 75, 136);
     results_ =
         Control(L"LISTBOX", L"",
-                WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY |
+                WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS |
                     LBS_NOINTEGRALHEIGHT,
                 Results, 6, 28, 115, 654, 208, true, true, WS_EX_CLIENTEDGE);
+    SetWindowSubclass(results_, SearchProc, 1,
+                      reinterpret_cast<DWORD_PTR>(this));
     details_ = Control(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, SettingDetails, 6,
                        28, -229, 654, 89, true);
     scalar_ = Edit(ScalarValue, 6, 28, -133, 161, 4096);
@@ -1010,20 +994,15 @@ class Window {
     }
   }
   void Create() {
-    tabs_ = Control(WC_TABCONTROLW, L"",
-                    WS_TABSTOP | WS_CLIPSIBLINGS | TCS_FIXEDWIDTH, Tabs, -1, 28,
-                    18, 368, 36);
-    SetWindowSubclass(tabs_, TabPaintProc, 1,
-                      reinterpret_cast<DWORD_PTR>(this));
+    brand_ = Label(L"小狼毫", -1, 16, 24, 120, 32);
     CreateSearch();
-    const wchar_t* pages[] = {L"输入方案", L"外观", L"词与短语", L"快捷键"};
-    for (int i = 0; i < std::size(pages); ++i) {
-      TCITEMW item{TCIF_TEXT};
-      item.pszText = const_cast<wchar_t*>(pages[i]);
-      TabCtrl_InsertItem(tabs_, i, &item);
-    }
-
-    Button(L"配置与诊断", Diagnostics, -1, -128, 18, 100);
+    tabs_ = Control(L"LISTBOX", L"",
+                    WS_TABSTOP | LBS_NOTIFY | LBS_HASSTRINGS |
+                        LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT,
+                    Tabs, -1, 10, 117, 130, 170);
+    for (auto name : {L"输入方案", L"外观", L"词与短语", L"快捷键"})
+      SendMessageW(tabs_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name));
+    Button(L"配置与诊断", Diagnostics, -1, 12, -57, 126);
     auto rimePage = [&](RimePage kind, int page, int y, int height) {
       auto handle = CreateRimePage(hwnd_, kind, draft_.rime, profile_.catalog,
                                    [this] { Update(); });
@@ -1032,11 +1011,10 @@ class Window {
       elements_.push_back({handle, page, 28, y, 654, height, true, true});
       return handle;
     };
-    headings_[0] = Label(L"输入方案", 0, 28, 77, 280, 32);
-    Button(L"万象键位与学习…", ToWanxiang, 0, -194, 75, 166);
+    Button(L"方案列表", ToSchemas, -4, 28, 73, 96, BS_OWNERDRAW);
+    Button(L"万象键位与学习", ToWanxiang, -4, 124, 73, 144, BS_OWNERDRAW);
     schemas_ = rimePage(RimePage::Schemas, 0, 121, 322);
     shortcuts_ = rimePage(RimePage::Shortcuts, 3, 82, 365);
-    Button(L"‹  输入方案", ToSchemas, 4, 28, 72, 112);
     Label(L"万象键位与学习", 4, 28, 127, 280);
     inputHelp_ =
         Label(!profile_.hasWanxiang ? L"未安装万象方案。"
@@ -1061,20 +1039,20 @@ class Window {
     Label(L"关闭后暂停学习，已学习的记录仍会保留。", 4, 172, 327, 470, 23,
           true);
 
-    Button(L"皮肤", SkinTab, -2, 28, 73, 92, BS_PUSHLIKE | BS_CHECKBOX);
-    Button(L"显示偏好", PrefTab, -2, 128, 73, 110, BS_PUSHLIKE | BS_CHECKBOX);
+    Button(L"皮肤", SkinTab, -2, 28, 73, 92, BS_OWNERDRAW);
+    Button(L"显示偏好", PrefTab, -2, 120, 73, 110, BS_OWNERDRAW);
     headings_[1] = Label(L"候选窗皮肤", 1, 28, 131, 295, 32);
     Label(L"浅色模式", 1, 28, 187, 90);
-    theme_ = Combo(ThemeChoice, 1, 120, 181, 173);
+    theme_ = Combo(ThemeChoice, 1, 148, 181, 145);
     Button(L"编辑…", EditLight, 1, 300, 180, 76);
     Label(L"深色模式", 1, 28, 235, 90);
-    darkTheme_ = Combo(DarkTheme, 1, 120, 229, 173);
+    darkTheme_ = Combo(DarkTheme, 1, 148, 229, 145);
     Button(L"编辑…", EditDark, 1, 300, 228, 76);
-    Label(L"基础字号（磅）", 1, 28, 302, 158);
-    fontSize_ = Edit(FontSize, 1, 195, 296, 83, 4, ES_NUMBER);
-    Label(L"基础候选间距", 1, 28, 345, 158);
-    spacing_ = Edit(Spacing, 1, 195, 339, 83, 4, ES_NUMBER);
-    Label(L"皮肤若指定了字号或间距，优先使用皮肤值。", 1, 28, 387, 348, 52);
+    Label(L"基础字号（磅）", 1, 28, 302, 114);
+    fontSize_ = Edit(FontSize, 1, 148, 296, 100, 4, ES_NUMBER);
+    Label(L"基础候选间距", 1, 28, 345, 114);
+    spacing_ = Edit(Spacing, 1, 148, 339, 100, 4, ES_NUMBER);
+    appearanceHint_ = Label(L"皮肤若指定了字号或间距，优先使用皮肤值。", 1, 28, 387, 348, 52);
     Label(L"候选排列", 5, 28, 144, 120);
     orientation_ = Combo(Orientation, 5, 154, 138, 196);
     for (auto text : {L"横排", L"竖排", L"竖排文字", L"横排 · 全屏",
@@ -1162,10 +1140,10 @@ class Window {
     WordHelp();
 
     status_ = Control(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, StatusText, -1, 28,
-                      -70, kMinWidth - 410, 52, true);
+                      -70, kMinWidth - kRailWidth - 410, 52, true);
     Button(L"更改明细", Changes, -1, -358, -56, 97);
     cancel_ = Button(L"关闭", IDCANCEL, -1, -247, -56, 80);
-    apply_ = Button(L"应用", IDOK, -1, -153, -56, 125, BS_DEFPUSHBUTTON);
+    apply_ = Button(L"应用", IDOK, -1, -153, -56, 125, BS_OWNERDRAW);
     busy_ = true;
     SyncControls();
     busy_ = false;
@@ -1509,6 +1487,10 @@ class Window {
                                    ? L"按标签选词，- / = 翻页\nEsc 取消当前输入"
                                    : L"请先选择双拼键位，\n应用后再试打。");
     EnableWindow(trialInput_, available && !busy_);
+    const bool visible = AppearancePage() && profile_.hasWanxiang && available;
+    ShowWindow(trialInput_, visible ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(trialOutput_, visible ? SW_SHOWNA : SW_HIDE);
+    Size();
   }
 
   bool AppearancePage() const { return page_ == 1 || page_ == 5; }
@@ -1526,19 +1508,21 @@ class Window {
   void Page(int page) {
     if (AppearancePage() && page != 1 && page != 5)
       trial_.Close();
+    if (page == 6 && page_ != 6)
+      previousPage_ = page_;
     page_ = page;
     if (page == 6 && entries_.empty())
       LoadIndex();
-    TabCtrl_SetCurSel(tabs_, page == 6 ? -1 : MainPage());
-    for (auto id : {SkinTab, PrefTab})
-      SendMessageW(GetDlgItem(hwnd_, id), BM_SETCHECK,
-                   (id == SkinTab && page == 1) || (id == PrefTab && page == 5),
-                   0);
+    SendMessageW(tabs_, LB_SETCURSEL, page == 6 ? -1 : MainPage(), 0);
+    for (auto id : {SkinTab, PrefTab, ToSchemas, ToWanxiang})
+      InvalidateRect(GetDlgItem(hwnd_, id), nullptr, TRUE);
     for (const auto& element : elements_)
-      ShowWindow(element.hwnd, element.page == -1 || element.page == page_ ||
-                                       (element.page == -2 && AppearancePage())
-                                   ? SW_SHOWNA
-                                   : SW_HIDE);
+      ShowWindow(element.hwnd,
+                 element.page == -1 || element.page == page_ ||
+                         (element.page == -4 && MainPage() == 0) ||
+                         (element.page == -2 && AppearancePage())
+                     ? SW_SHOWNA
+                     : SW_HIDE);
     if (page_ == 2) {
       for (const auto& e : elements_)
         if (e.page == 2)
@@ -1557,7 +1541,7 @@ class Window {
     EnableWindow(GetDlgItem(hwnd_, ToWanxiang), profile_.hasWanxiang && !busy_);
     WordActions();
     InvalidateRect(tabs_, nullptr, TRUE);
-    InvalidateRect(hwnd_, nullptr, FALSE);
+    InvalidateRect(hwnd_, nullptr, TRUE);
   }
 
   int Px(int size) const { return MulDiv(size, dpi_, 96); }
@@ -1565,23 +1549,40 @@ class Window {
   void Fonts() {
     const auto old = font_;
     const auto oldHeading = headingFont_;
-    font_ = CreateFontW(-Px(16), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+    const auto oldHint = hintFont_;
+    hintFont_ = CreateFontW(-Px(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
+                            L"Microsoft YaHei UI");
+    font_ = CreateFontW(-Px(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                         DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                         L"Microsoft YaHei UI");
-    headingFont_ = CreateFontW(-Px(21), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE,
+    headingFont_ = CreateFontW(-Px(19), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE,
                                FALSE, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY,
                                0, L"Microsoft YaHei UI");
     for (const auto& element : elements_) {
       const auto font =
-          std::ranges::find(headings_, element.hwnd) != headings_.end()
+          element.hwnd == brand_ ||
+                  std::ranges::find(headings_, element.hwnd) != headings_.end()
               ? headingFont_
+          : (element.hwnd == trialHint_ || element.hwnd == status_ ||
+             element.hwnd == count_ || element.hwnd == inputHelp_ ||
+             element.hwnd == wordHelp_ || element.hwnd == appearanceHint_)
+              ? hintFont_
               : font_;
       SendMessageW(element.hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font),
                    TRUE);
+      wchar_t klass[32]{};
+      GetClassNameW(element.hwnd, klass, 32);
+      if (!wcscmp(klass, WC_COMBOBOXW))
+        SendMessageW(element.hwnd, CB_SETITEMHEIGHT, -1, Px(26));
+      if (!wcscmp(klass, L"Edit"))
+        SendMessageW(element.hwnd, EM_SETMARGINS,
+                     EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(Px(6), Px(6)));
     }
-    TabCtrl_SetItemSize(tabs_, Px(90), Px(32));
+    SendMessageW(tabs_, LB_SETITEMHEIGHT, 0, Px(40));
+    SendMessageW(results_, LB_SETITEMHEIGHT, 0, Px(26));
 
-    for (auto handle : {old, oldHeading})
+    for (auto handle : {old, oldHeading, oldHint})
       if (handle)
         DeleteObject(handle);
   }
@@ -1593,28 +1594,31 @@ class Window {
     GetClientRect(hwnd_, &client);
     const auto extraX = std::max(0L, client.right - Px(kMinWidth));
     const int extraY = client.bottom - Px(kLayoutHeight);
-    const auto compactY = [&](int y) {
-      const int gap = std::max(0L, Px(kLayoutHeight) - client.bottom);
-      return Px(y) - MulDiv(gap, std::max(0, y - 112), 340);
-    };
     auto positions = BeginDeferWindowPos(static_cast<int>(elements_.size()));
     for (const auto& e : elements_) {
-      const int x = e.x < 0 ? client.right + Px(e.x) : Px(e.x);
-      const bool compact = e.page == 1 || e.page == 5 || e.page == -2;
-      const int y = e.y < 0   ? client.bottom + Px(e.y)
-                    : compact ? compactY(e.y)
-                              : Px(e.y);
+      const bool rail = e.hwnd == tabs_ || e.hwnd == query_ ||
+                        e.hwnd == brand_ || GetDlgCtrlID(e.hwnd) == Diagnostics;
+      const int x =
+          e.x < 0 ? client.right + Px(e.x) : Px(e.x + (rail ? 0 : kRailWidth));
+      const int y =
+          e.y < 0 ? client.bottom + Px(e.y)
+          : rail  ? Px(e.y)
+                  : Px((e.hwnd == trialHint_ &&
+                                !(GetWindowLongPtrW(trialInput_, GWL_STYLE) &
+                                  WS_VISIBLE)
+                            ? 315
+                            : e.y) -
+                       52);
       positions = DeferWindowPos(
           positions, e.hwnd, nullptr, x, y,
           Px(e.width) + (e.growX ? extraX : 0),
-          e.growY ? std::max(Px(42), Px(e.height) + extraY) : Px(e.height),
+          e.growY ? std::max(Px(42), Px(e.height + 52) + extraY) : Px(e.height),
           SWP_NOZORDER | SWP_NOACTIVATE);
     }
     if (positions)
       EndDeferWindowPos(positions);
-    preview_.Move(
-        {Px(401), Px(120), client.right - Px(28),
-         profile_.hasWanxiang ? compactY(270) : client.bottom - Px(110)});
+    preview_.Move({Px(kRailWidth + 401), Px(68), client.right - Px(28),
+                   profile_.hasWanxiang ? Px(218) : client.bottom - Px(110)});
     trial_.Reposition();
     if (list_) {
       ListView_SetColumnWidth(list_, 0, Px(124));
@@ -1752,7 +1756,14 @@ class Window {
                     (!WanxiangChanged() || draft_.layout >= 0) &&
                     (Dirty() || !external_.empty() || NeedsSetup() || failed_));
     SetWindowTextW(cancel_, Dirty() || editing_ || busy_ ? L"取消" : L"关闭");
-    SetWindowTextW(apply_, failed_ ? L"重试" : L"应用");
+    const auto pending = (Dirty() || NeedsSetup() || !external_.empty())
+                             ? ChangesPending().size()
+                             : 0;
+    const auto action = failed_ ? L"重试"
+                        : pending
+                            ? L"应用 " + std::to_wstring(pending) + L" 项更改"
+                            : L"应用";
+    SetWindowTextW(apply_, action.c_str());
     EnableWindow(GetDlgItem(hwnd_, Changes),
                  !busy_ && (Dirty() || !external_.empty() || NeedsSetup()));
     if (busy_)
@@ -1767,10 +1778,9 @@ class Window {
       Status(Dirty() ? L"草稿和已保存的文件待应用。"
                      : L"配置文件已保存，点击应用后部署。");
     else if (Dirty() || NeedsSetup())
-      Status(L"有 " + std::to_wstring(ChangesPending().size()) +
-             L" 项未应用。");
+      Status(L"有 " + std::to_wstring(pending) + L" 项未应用。");
     else
-      Status(L"设置已是最新。");
+      Status(L"没有待应用的更改");
   }
 
   void ReadAppearance() {
@@ -1796,6 +1806,9 @@ class Window {
     auto size = read(fontSize_, 8, 48, profile_.draft.appearance.points);
     auto spacing = read(spacing_, 0, 60, profile_.draft.appearance.spacing);
     invalidAppearance_ = !size || !spacing;
+    SetWindowTextW(appearanceHint_, !size ? L"字号请输入 8–48 之间的整数。" :
+                   !spacing ? L"间距请输入 0–60 之间的整数。" :
+                   L"皮肤若指定了字号或间距，优先使用皮肤值。");
     if (size)
       draft_.appearance.points = *size;
     if (spacing)
@@ -1886,37 +1899,96 @@ class Window {
     return HighContrast() ? GetSysColorBrush(COLOR_WINDOW) : paper_;
   }
 
-  void DrawTab(HDC dc, RECT bounds, int page, bool focused) const {
-    wchar_t name[32]{};
-    TCITEMW tab{TCIF_TEXT};
-    tab.pszText = name;
-    tab.cchTextMax = static_cast<int>(std::size(name));
-    TabCtrl_GetItem(tabs_, page, &tab);
-    const bool selected = page == MainPage();
-    const bool highContrast = HighContrast();
-    FillRect(dc, &bounds, Surface());
-    InflateRect(&bounds, -Px(3), -Px(1));
-    if (selected)
-      FillRect(dc, &bounds,
-               highContrast ? GetSysColorBrush(COLOR_HIGHLIGHT) : ink_);
-    SetBkMode(dc, TRANSPARENT);
-    SetTextColor(dc, highContrast ? GetSysColor(selected ? COLOR_HIGHLIGHTTEXT
-                                                         : COLOR_WINDOWTEXT)
-                     : selected   ? RGB(255, 254, 250)
-                                  : RGB(34, 43, 40));
-    DrawTextW(dc, name, -1, &bounds,
-              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-    if (focused) {
-      InflateRect(&bounds, -Px(3), -Px(3));
-      DrawFocusRect(dc, &bounds);
+  void DrawAction(const DRAWITEMSTRUCT& item) const {
+    const bool list = item.CtlType == ODT_LISTBOX;
+    const bool nav = list && item.hwndItem == tabs_;
+    const bool segment =
+        !list && (item.CtlID == SkinTab || item.CtlID == PrefTab ||
+                  item.CtlID == ToSchemas || item.CtlID == ToWanxiang);
+    const bool primary = !list && item.hwndItem == apply_;
+    const bool secondary = !list && !segment && !primary;
+    const bool checked = (item.CtlID == SkinTab && page_ == 1) ||
+                         (item.CtlID == PrefTab && page_ == 5) ||
+                         (item.CtlID == ToSchemas && page_ == 0) ||
+                         (item.CtlID == ToWanxiang && page_ == 4);
+    const bool active = segment ? checked
+                        : list  ? (item.itemState & ODS_SELECTED) != 0
+                                : !(item.itemState & ODS_DISABLED);
+    RECT rect = item.rcItem;
+    const bool hc = HighContrast();
+    const COLORREF bg =
+        hc ? GetSysColor(active && !secondary ? COLOR_HIGHLIGHT : COLOR_WINDOW)
+        : secondary ? ((item.itemState & ODS_SELECTED) ? RGB(221, 233, 226)
+                                                       : RGB(249, 250, 249))
+        : (list || segment)
+            ? (active
+                   ? RGB(214, 233, 222)
+                   : (nav || segment ? RGB(241, 245, 242) : RGB(255, 255, 255)))
+        : !active                       ? RGB(229, 233, 230)
+        : item.itemState & ODS_SELECTED ? RGB(23, 66, 49)
+                                        : RGB(37, 91, 68);
+    SetDCBrushColor(item.hDC, bg);
+    if (list || segment) {
+      FillRect(item.hDC, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+    } else {
+      FillRect(item.hDC, &rect, item.CtlID == Diagnostics && !hc ? railBrush_ : Surface());
+      const int saved = SaveDC(item.hDC);
+      SelectObject(item.hDC, GetStockObject(DC_BRUSH));
+      SelectObject(item.hDC, GetStockObject(DC_PEN));
+      SetDCPenColor(item.hDC, hc          ? GetSysColor(COLOR_WINDOWTEXT)
+                              : secondary ? RGB(180, 194, 184)
+                                          : bg);
+      RoundRect(item.hDC, rect.left, rect.top, rect.right, rect.bottom, Px(12),
+                Px(12));
+      RestoreDC(item.hDC, saved);
+    }
+    SetTextColor(item.hDC,
+                 hc ? GetSysColor(active && !secondary ? COLOR_HIGHLIGHTTEXT
+                                                       : COLOR_WINDOWTEXT)
+                 : (item.itemState & ODS_DISABLED) ? RGB(92, 102, 96)
+                 : (list || segment || secondary)  ? RGB(35, 57, 46)
+                 : active                          ? RGB(255, 255, 255)
+                                                   : RGB(88, 99, 92));
+    SetBkMode(item.hDC, TRANSPARENT);
+    std::wstring text;
+    if (list && item.itemID != UINT(-1)) {
+      const auto n = SendMessageW(item.hwndItem, LB_GETTEXTLEN, item.itemID, 0);
+      if (n >= 0) {
+        text.resize(n + 1);
+        SendMessageW(item.hwndItem, LB_GETTEXT, item.itemID,
+                     reinterpret_cast<LPARAM>(text.data()));
+      }
+    } else if (!list) {
+      text = TextOf(item.hwndItem);
+    }
+    rect.left += list ? Px(nav ? 14 : 8) : 0;
+    DrawTextW(item.hDC, text.c_str(), -1, &rect,
+              DT_SINGLELINE | DT_NOPREFIX | DT_VCENTER |
+                  (list ? DT_LEFT : DT_CENTER));
+    if ((item.itemState & ODS_FOCUS) && !(item.itemState & ODS_NOFOCUSRECT)) {
+      rect = item.rcItem;
+      InflateRect(&rect, -Px(3), -Px(3));
+      DrawFocusRect(item.hDC, &rect);
     }
   }
 
   LRESULT Handle(UINT message, WPARAM wp, LPARAM lp) {
     switch (message) {
+      case WM_DRAWITEM:
+        if (const auto type = reinterpret_cast<DRAWITEMSTRUCT*>(lp)->CtlType;
+            type == ODT_LISTBOX || type == ODT_BUTTON) {
+          DrawAction(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));
+          return TRUE;
+        }
+        break;
+      case WM_CTLCOLORLISTBOX:
+        if (reinterpret_cast<HWND>(lp) == tabs_)
+          return reinterpret_cast<LRESULT>(
+              HighContrast() ? GetSysColorBrush(COLOR_WINDOW) : railBrush_);
+        break;
       case WM_CREATE:
-        paper_ = CreateSolidBrush(RGB(250, 249, 245));
-        ink_ = CreateSolidBrush(RGB(38, 52, 46));
+        paper_ = CreateSolidBrush(RGB(255, 255, 255));
+        railBrush_ = CreateSolidBrush(RGB(241, 245, 242));
         dpi_ = GetDpiForWindow(hwnd_);
         Create();
         return 0;
@@ -1958,9 +2030,19 @@ class Window {
         const HDC dc = BeginPaint(hwnd_, &paint);
         RECT bounds;
         GetClientRect(hwnd_, &bounds);
-        RECT rule{Px(28), bounds.bottom - Px(93), bounds.right - Px(28),
-                  bounds.bottom - Px(93) + 1};
+        RECT rule{Px(kRailWidth + 14), bounds.bottom - Px(86),
+                  bounds.right - Px(14), bounds.bottom - Px(86) + 1};
         FillRect(dc, &rule, GetSysColorBrush(COLOR_3DLIGHT));
+        if (AppearancePage()) {
+          RECT group{Px(kRailWidth + 14), Px(9), Px(kRailWidth + 385),
+                     rule.top - Px(2)};
+          const auto border = GetSysColorBrush(HighContrast() ? COLOR_WINDOWTEXT
+                                                              : COLOR_3DLIGHT);
+          FrameRect(dc, &group, border);
+          group.left = Px(kRailWidth + 391);
+          group.right = bounds.right - Px(14);
+          FrameRect(dc, &group, border);
+        }
         EndPaint(hwnd_, &paint);
         return 0;
       }
@@ -1968,6 +2050,9 @@ class Window {
         RECT bounds;
         GetClientRect(hwnd_, &bounds);
         FillRect(reinterpret_cast<HDC>(wp), &bounds, Surface());
+        bounds.right = Px(kRailWidth);
+        FillRect(reinterpret_cast<HDC>(wp), &bounds,
+                 HighContrast() ? Surface() : railBrush_);
         return 1;
       }
       case WM_SETTINGCHANGE:
@@ -1982,15 +2067,24 @@ class Window {
           break;
         SetBkMode(dc, TRANSPARENT);
         SetTextColor(dc, HighContrast() ? GetSysColor(COLOR_WINDOWTEXT)
-                         : child == status_ && error_ ? RGB(154, 43, 36)
-                                                      : RGB(34, 43, 40));
-        return reinterpret_cast<LRESULT>(Surface());
+                         : ((child == status_ && error_) ||
+                            (child == appearanceHint_ && invalidAppearance_))
+                             ? RGB(154, 43, 36)
+                             : RGB(34, 43, 40));
+        return reinterpret_cast<LRESULT>(
+            child == brand_ && !HighContrast() ? railBrush_ : Surface());
       }
       case WM_NOTIFY: {
         auto* notice = reinterpret_cast<NMHDR*>(lp);
-        if (notice->hwndFrom == tabs_ && notice->code == TCN_SELCHANGE &&
-            TabCtrl_GetCurSel(tabs_) >= 0)
-          Page(TabCtrl_GetCurSel(tabs_));
+        if (notice->hwndFrom == list_ && notice->code == LVN_GETEMPTYMARKUP) {
+          auto* empty = reinterpret_cast<NMLVEMPTYMARKUP*>(lp);
+          empty->dwFlags = EMF_CENTERED;
+          wcscpy_s(empty->szMarkup,
+                   draft_.words.empty()
+                       ? L"还没有词条。在上方添加第一条，或导入词表。"
+                       : L"没有匹配的词条。试试其他词或编码。");
+          return TRUE;
+        }
         if (notice->hwndFrom == list_ && edit_) {
           if (notice->code == LVN_ITEMCHANGED && !refreshingWords_)
             WordActions();
@@ -2005,6 +2099,10 @@ class Window {
         if (!apply_ || busy_)
           return 0;
         switch (LOWORD(wp)) {
+          case Tabs:
+            if (HIWORD(wp) == LBN_SELCHANGE)
+              Page(static_cast<int>(SendMessageW(tabs_, LB_GETCURSEL, 0, 0)));
+            break;
           case Query:
             if (HIWORD(wp) == EN_CHANGE) {
               if (page_ != 6)
@@ -2025,8 +2123,31 @@ class Window {
             break;
           case GoSetting:
             if (const auto e = SelectedEntry(); e && e->page >= 0) {
+              const auto key = e->key;
               Page(e->page);
-              SetFocus(tabs_);
+              HWND target = theme_;
+              if (page_ == 0 || page_ == 3)
+                target = GetNextDlgTabItem(page_ == 0 ? schemas_ : shortcuts_,
+                                           nullptr, FALSE);
+              else if (key == "style/font_point")
+                target = fontSize_;
+              else if (key == "style/layout/candidate_spacing")
+                target = spacing_;
+              else if (key == "style/color_scheme_dark")
+                target = darkTheme_;
+              else if (key == "menu/page_size")
+                target = pageCount_;
+              else if (key == "style/inline_preedit")
+                target = inline_;
+              else if (key == "style/vertical_auto_reverse")
+                target = reverse_;
+              else if (key == "style/paging_on_scroll")
+                target = scroll_;
+              else if (page_ == 5)
+                target = orientation_;
+              SetFocus(target);
+              if (target == fontSize_ || target == spacing_)
+                SendMessageW(target, EM_SETSEL, 0, -1);
             }
             break;
           case StageValue:
@@ -2274,8 +2395,8 @@ class Window {
         preview_.Close();
         trial_.Close();
         DeleteObject(paper_);
-        DeleteObject(ink_);
-        for (auto font : {font_, headingFont_})
+        DeleteObject(railBrush_);
+        for (auto font : {font_, headingFont_, hintFont_})
           if (font)
             DeleteObject(font);
         PostQuitMessage(0);
@@ -2306,11 +2427,12 @@ class Window {
   std::array<std::wstring, 3> addFields_;
   int addKind_ = 0;
   bool refreshingWords_ = false;
-  HBRUSH paper_{}, ink_{};
-  HFONT font_{}, headingFont_{};
+  HBRUSH paper_{}, railBrush_{};
+  HWND brand_{}, appearanceHint_{};
+  HFONT font_{}, headingFont_{}, hintFont_{};
   std::vector<Element> elements_;
   int dpi_ = 96;
-  int page_ = 0;
+  int page_ = 0, previousPage_ = 0;
   CandidatePreview preview_;
   std::vector<std::string> skinIds_;
   static constexpr std::array<std::string_view, 6> arrangements_{
@@ -2384,7 +2506,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     klass.lpszClassName = kWindowClass;
     RegisterClassW(&klass);
     const int dpi = GetDpiForSystem();
-    RECT rect{0, 0, MulDiv(756, dpi, 96), MulDiv(590, dpi, 96)};
+    RECT rect{0, 0, MulDiv(910, dpi, 96), MulDiv(590, dpi, 96)};
     AdjustWindowRectExForDpi(&rect, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
     auto hwnd = CreateWindowExW(WS_EX_CONTROLPARENT, kWindowClass, kTitle,
                                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -2394,7 +2516,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     if (!hwnd)
       throw std::runtime_error("无法打开设置窗口。");
     const int actualDpi = GetDpiForWindow(hwnd);
-    RECT desired{0, 0, MulDiv(756, actualDpi, 96), MulDiv(590, actualDpi, 96)};
+    RECT desired{0, 0, MulDiv(910, actualDpi, 96), MulDiv(590, actualDpi, 96)};
     AdjustWindowRectExForDpi(&desired, WS_OVERLAPPEDWINDOW, FALSE, 0,
                              actualDpi);
     MONITORINFO monitor{sizeof(monitor)};
@@ -2427,15 +2549,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                   msg.wParam == VK_NEXT) &&
                  IsWindowEnabled(GetDlgItem(hwnd, Tabs))) {
         auto tab = GetDlgItem(hwnd, Tabs);
-        const int delta = msg.wParam == VK_PRIOR || GetKeyState(VK_SHIFT) < 0
-                              ? TabCtrl_GetItemCount(tab) - 1
-                              : 1;
-        const int selected = TabCtrl_GetCurSel(tab);
-        const int count = TabCtrl_GetItemCount(tab);
-        TabCtrl_SetCurSel(tab, selected < 0 ? (delta == 1 ? 0 : count - 1)
-                                            : (selected + delta) % count);
-        NMHDR notice{tab, Tabs, TCN_SELCHANGE};
-        SendMessageW(hwnd, WM_NOTIFY, Tabs, reinterpret_cast<LPARAM>(&notice));
+        const int delta =
+            msg.wParam == VK_PRIOR || GetKeyState(VK_SHIFT) < 0
+                ? static_cast<int>(SendMessageW(tab, LB_GETCOUNT, 0, 0)) - 1
+                : 1;
+        const int selected =
+            static_cast<int>(SendMessageW(tab, LB_GETCURSEL, 0, 0));
+        const int count =
+            static_cast<int>(SendMessageW(tab, LB_GETCOUNT, 0, 0));
+        SendMessageW(tab, LB_SETCURSEL,
+                     selected < 0 ? (delta == 1 ? 0 : count - 1)
+                                  : (selected + delta) % count,
+                     0);
+        SendMessageW(hwnd, WM_COMMAND, MAKEWPARAM(Tabs, LBN_SELCHANGE),
+                     reinterpret_cast<LPARAM>(tab));
         SetFocus(tab);
       } else if (!IsDialogMessageW(hwnd, &msg)) {
         TranslateMessage(&msg);

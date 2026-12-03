@@ -243,8 +243,8 @@ function Verify-Split {
     Write-Host "贴底上翻 [$($flipped.Left),$($flipped.Top),$($flipped.Right),$($flipped.Bottom)]，锚点上缘 $($caret.Top)"
     Capture-Trial 'trial-split-bottom' 8
     Key 0x1b
-    Send (Item 100) 0x0100 0x27
-    Send (Item 100) 0x0100 0x25
+    Send (Item 100) 0x0100 0x28
+    Send (Item 100) 0x0100 0x26
     Choose 105 0
 }
 
@@ -274,7 +274,7 @@ function Capture-MinimumWords {
     try {
         $client = [SettingsGuiTest]::ClientBounds($hwnd)
         $scale = [SettingsGuiTest]::GetDpiForWindow($hwnd) / 96
-        $width = $old.Right - $old.Left - ($client.Right - $client.Left) + [int](710 * $scale)
+        $width = $old.Right - $old.Left - ($client.Right - $client.Left) + [int](860 * $scale)
         $height = $old.Bottom - $old.Top - ($client.Bottom - $client.Top) + [int](490 * $scale)
         if (![SettingsGuiTest]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $width, $height, 0x16)) {
             throw 'Cannot size the settings window to its minimum'
@@ -325,7 +325,7 @@ speller:
         if ((Read-Text $details) -notmatch '正在编辑：Rime 全局.*default.custom.yaml') {
             throw 'Search did not combine keywords or identify the global target'
         }
-        Click (Item 145)
+        Send (Item 137) 0x0100 0x0d # Enter on the first search result
         Wait-Until { [SettingsGuiTest]::IsWindowVisible((Item 132)) } 'Global candidate count did not route to its dedicated page'
 
         Write-Text 137 'MENU/PAGE_SIZE'
@@ -483,12 +483,12 @@ try {
     $dpi = [SettingsGuiTest]::GetDpiForWindow($hwnd)
     $frame = Bounds $hwnd
     $client = [SettingsGuiTest]::ClientBounds($hwnd)
-    $width = [int](710 * $dpi / 96) + $frame.Right - $frame.Left - $client.Right + $client.Left
+    $width = [int](860 * $dpi / 96) + $frame.Right - $frame.Left - $client.Right + $client.Left
     $height = [int](490 * $dpi / 96) + $frame.Bottom - $frame.Top - $client.Bottom + $client.Top
     [void][SettingsGuiTest]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $width, $height, 0x16)
-    Write-Host "显示验收：$dpi DPI，最小客户区 710 × 490 DIP"
+    Write-Host "显示验收：$dpi DPI，最小客户区 860 × 490 DIP"
     Capture 'schemes-minimum'
-    Send (Item 100) 0x0100 0x27
+    Send (Item 100) 0x0100 0x28
     Write-Text 104 '48'
     Choose-Theme '青天／Azure'
     $darkIndex = [SettingsGuiTest]::SendMessageW((Item 122), 0x0158, [IntPtr](-1), '墨池／Ink').ToInt32()
@@ -513,9 +513,9 @@ try {
     Capture 'vertical-light-minimum'
     Choose 134 1
     Capture 'vertical-dark-minimum'
-    Send (Item 100) 0x0100 0x27
+    Send (Item 100) 0x0100 0x28
     if ([SettingsGuiTest]::IsWindowVisible((Item 107))) { throw 'Generic workspace offered the Wanxiang word editor' }
-    Send (Item 100) 0x0100 0x27
+    Send (Item 100) 0x0100 0x28
     Capture 'shortcuts-minimum'
     Click (Item 2)
     Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Missing discard dialog'
@@ -552,13 +552,13 @@ $p = Open-Settings "$run/user"
 try {
     $hwnd = $p.MainWindowHandle
     Choose 101 0
-    Send (Item 100) 0x0100 0x27 # right arrow while tab control is navigating
+    Send (Item 100) 0x0100 0x28 # down arrow in the navigation list
     if (![SettingsGuiTest]::IsWindowVisible((Item 103))) { throw 'Appearance tab did not open' }
     if ([SettingsGuiTest]::IsWindowEnabled((Item 114))) { throw 'Undeployed trial must not fall back to full pinyin' }
     Choose-Theme '墨夜'
     [void][SettingsGuiTest]::SendMessageW((Item 104), 0x000c, [IntPtr]::Zero, '18')
     Capture 'appearance'
-    Send (Item 100) 0x0100 0x27
+    Send (Item 100) 0x0100 0x28
     if (![SettingsGuiTest]::IsWindowVisible((Item 109))) { throw 'Words tab did not open' }
     [void][SettingsGuiTest]::SendMessageW((Item 109), 0x000c, [IntPtr]::Zero, '验收邮箱')
     [void][SettingsGuiTest]::SendMessageW((Item 110), 0x000c, [IntPtr]::Zero, 'yx')
@@ -671,8 +671,8 @@ try {
     if (!$p.WaitForExit(5000)) { throw 'Applied window did not close' }
     $p = Open-Settings "$run/user" -Daily
     $hwnd = $p.MainWindowHandle
-    Send (Item 100) 0x0100 0x27
-    Send (Item 100) 0x0100 0x27
+    Send (Item 100) 0x0100 0x28
+    Send (Item 100) 0x0100 0x28
     Write-Text 116 '新邮箱'
     if ((Word-Count) -ne 1) { throw 'Reopened list does not contain the edited row' }
     Select-FirstWord
@@ -685,7 +685,7 @@ try {
             ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
         $previousDpi = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
         try {
-            Send (Item 100) 0x0100 0x25
+            Send (Item 100) 0x0100 0x26
             if (![SettingsGuiTest]::IsWindowEnabled((Item 114))) { throw 'Trial unavailable after Apply' }
             $scale = [SettingsGuiTest]::GetDpiForWindow($hwnd) / 96
             # Keep the isolated test target above other desktop windows
@@ -707,8 +707,8 @@ try {
                 Key 0x31
                 Wait-Until { (Read-Text (Item 115)) -ceq '你好验收新邮箱' } 'Reopened real candidate did not commit the edited phrase'
                 Write-Host '重开后 zzqm → 验收新邮箱'
-                Send (Item 100) 0x0100 0x27
-                Send (Item 100) 0x0100 0x25
+                Send (Item 100) 0x0100 0x28
+                Send (Item 100) 0x0100 0x26
                 Mouse (Item 114) (18 * $scale) (13 * $scale)
                 Wait-Until { [SettingsGuiTest]::Focus($p.Id, $hwnd) -eq (Item 114) } 'Cannot refocus trial edit'
                 Send (Item 114) 0
@@ -740,8 +740,8 @@ try {
 
                 # Use a fresh trial so the keyboard commit cannot learn a new
                 # ordering for the same code before we test the mouse.
-                Send (Item 100) 0x0100 0x27
-                Send (Item 100) 0x0100 0x25
+                Send (Item 100) 0x0100 0x28
+                Send (Item 100) 0x0100 0x26
                 Mouse (Item 114) (18 * $scale) (13 * $scale)
                 Wait-Until { [SettingsGuiTest]::Focus($p.Id, $hwnd) -eq (Item 114) } 'Cannot refocus trial edit'
                 Send (Item 114) 0
@@ -795,10 +795,10 @@ try {
                 if ((Read-Text (Item 115)) -cne "$prefix$longPhrase") {
                     throw "Escape changed the committed result: '$(Read-Text (Item 115))'"
                 }
-                Send (Item 100) 0x0100 0x27
+                Send (Item 100) 0x0100 0x28
                 if ((Read-Text (Item 115)) -or [SettingsGuiTest]::Panel($p.Id) -ne [IntPtr]::Zero) { throw 'Page switch retained the trial' }
                 # Revert only the preview changes, so Close has no draft to discard.
-                Send (Item 100) 0x0100 0x25
+                Send (Item 100) 0x0100 0x26
                 Choose-Theme '墨夜'
                 Choose 105 0
             }
@@ -814,7 +814,7 @@ try {
         }
     }
     if ([SettingsGuiTest]::IsWindowVisible((Item 114))) {
-        Send (Item 100) 0x0100 0x27
+        Send (Item 100) 0x0100 0x28
     }
     Select-FirstWord
     Click (Item 118)
