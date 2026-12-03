@@ -1,5 +1,8 @@
 #include "Settings.h"
 #include "Trial.h"
+#include "CandidatePreview.h"
+#include "SkinEditor.h"
+#include "RimePages.h"
 #include "WeaselConstants.h"
 
 #include <windows.h>
@@ -32,7 +35,7 @@ constexpr int kMinWidth = 710;
 constexpr int kLayoutHeight = 560;
 constexpr int kMinHeight = 490;
 constexpr wchar_t kWindowClass[] = L"WeaselSettings";
-constexpr wchar_t kTitle[] = L"小狼毫设置 · 万象 " WEASEL_PRODUCT_VERSION;
+constexpr wchar_t kTitle[] = L"小狼毫设置 " WEASEL_PRODUCT_VERSION;
 
 class ComApartment {
  public:
@@ -70,7 +73,22 @@ enum Id {
   EditWord,
   CancelWordEdit,
   WordCount,
-  StatusText
+  StatusText,
+  DarkTheme,
+  EditLight,
+  EditDark,
+  ToWanxiang,
+  ToSchemas,
+  SkinTab,
+  PrefTab,
+  Inline,
+  Scroll,
+  Reverse,
+  PageCount,
+  CheckCounts,
+  PreviewMode,
+  Diagnostics,
+  Changes
 };
 
 struct Element {
@@ -86,8 +104,8 @@ class Window {
       : workspace_(std::move(workspace)), first_(first) {
     CheckWorkspace(workspace_);
     profile_ = Load(workspace_);
-    migrationPending_ = !InspectMigration(workspace_).missing.empty();
-    pronunciations_.emplace(workspace_.shared);
+    first_ = first_ && profile_.hasWanxiang;
+    migrationPending_ = first_ && !InspectMigration(workspace_).missing.empty();
     draft_ = profile_.draft;
   }
 
@@ -207,7 +225,8 @@ class Window {
       for (int i = 0; i < TabCtrl_GetItemCount(hwnd); ++i) {
         RECT bounds{};
         if (TabCtrl_GetItemRect(hwnd, i, &bounds))
-          self.DrawTab(dc, bounds, i, GetFocus() == hwnd && i == self.page_);
+          self.DrawTab(dc, bounds, i,
+                       GetFocus() == hwnd && i == self.MainPage());
       }
       SelectObject(dc, font);
       if (message == WM_PAINT)
@@ -226,54 +245,40 @@ class Window {
   void Create() {
     tabs_ = Control(WC_TABCONTROLW, L"",
                     WS_TABSTOP | WS_CLIPSIBLINGS | TCS_FIXEDWIDTH, Tabs, -1, 28,
-                    18, 390, 36);
+                    18, 465, 36);
     SetWindowSubclass(tabs_, TabPaintProc, 1,
                       reinterpret_cast<DWORD_PTR>(this));
     if (workspace_.isolated)
-      Label(L"隔离工作区", -1, -140, 26, 112);
-    const wchar_t* pages[] = {L"输入与键位", L"外观", L"词与短语"};
+      Label(L"隔离工作区", -1, -216, 28, 95);
+    const wchar_t* pages[] = {L"输入方案", L"外观", L"词与短语", L"快捷键"};
     for (int i = 0; i < std::size(pages); ++i) {
       TCITEMW item{TCIF_TEXT};
       item.pszText = const_cast<wchar_t*>(pages[i]);
       TabCtrl_InsertItem(tabs_, i, &item);
     }
 
-    headings_[0] = Label(L"万象输入", 0, 28, 79, 600, 30);
-    inputHelp_ = Label(
-        migrationPending_ ? L"部分旧方案缺少源文件。应用前会显示迁移清单。"
-        : first_ && draft_.layout < 0
-            ? L"先选你平时使用的双拼键位。应用后会启用万象，保留原有方案。"
-            : L"变更万象的键位，不影响其他输入方案。",
-        0, 28, 151, 640, 25, true);
-    auto versionPath = workspace_.shared / L"resource-version.txt";
-    std::error_code fileError;
-    if (!fs::exists(versionPath, fileError) && !fileError)
-      versionPath = workspace_.shared / L"version.txt";
-    std::ifstream versionFile(versionPath);
-    std::wstring version = L"未知";
-    char line[96]{};
-    if (versionFile.getline(line, std::size(line))) {
-      std::string_view value(line);
-      if (value.starts_with("\xef\xbb\xbf"))
-        value.remove_prefix(3);
-      if (const auto last = value.find_last_not_of(" \t\r");
-          last != std::string_view::npos) {
-        value = value.substr(0, last + 1);
-        try {
-          version = Wide(std::string(value));
-        } catch (const std::runtime_error&) {
-          // A malformed version notice must not prevent editing settings.
-        }
-      }
-    }
-    const bool modelPresent = fs::is_regular_file(
-        workspace_.shared / L"wanxiang-lts-zh-hans.gram", fileError);
-    const auto resources =
-        L"资源版本：" + version +
-        (modelPresent ? L"  ·  模型文件存在" : L"  ·  模型文件缺失");
-    Label(resources.c_str(), 0, 28, 117, 648, 24, true);
-    Label(L"输入键位", 0, 28, 207, 132);
-    layout_ = Combo(Layout, 0, 172, 202, 255);
+    Button(L"配置与诊断", Diagnostics, -1, -128, 18, 100);
+    auto rimePage = [&](RimePage kind, int page, int y, int height) {
+      auto handle = CreateRimePage(hwnd_, kind, draft_.rime, profile_.catalog,
+                                   [this] { Update(); });
+      if (!handle)
+        throw std::runtime_error("无法创建 Rime 设置页面。");
+      elements_.push_back({handle, page, 28, y, 654, height, true, true});
+      return handle;
+    };
+    headings_[0] = Label(L"输入方案", 0, 28, 77, 280, 32);
+    Button(L"万象键位与学习…", ToWanxiang, 0, -194, 75, 166);
+    schemas_ = rimePage(RimePage::Schemas, 0, 121, 322);
+    shortcuts_ = rimePage(RimePage::Shortcuts, 3, 82, 365);
+    Button(L"‹  输入方案", ToSchemas, 4, 28, 72, 112);
+    Label(L"万象键位与学习", 4, 28, 127, 280);
+    inputHelp_ =
+        Label(!profile_.hasWanxiang ? L"未安装万象方案。"
+              : first_ ? L"先选你平时使用的双拼键位，应用后即可启用万象。"
+                       : L"键位和上下文学习只作用于万象。",
+              4, 28, 162, 630);
+    Label(L"输入键位", 4, 28, 207, 132);
+    layout_ = Combo(Layout, 4, 172, 202, 255);
     SendMessageW(layout_, CB_SETCUEBANNER, 0,
                  reinterpret_cast<LPARAM>(L"选择你使用的双拼"));
     // This entry point starts in double-pinyin setup. Existing full-pinyin
@@ -282,37 +287,61 @@ class Window {
         std::size(kLayouts) - (first_ && draft_.layout < 0 ? 1 : 0);
     for (size_t i = 0; i < layouts; ++i)
       Option(layout_, kLayouts[i]);
-    Label(L"上下文学习", 0, 28, 265, 132);
+    Label(L"上下文学习", 4, 28, 265, 132);
     context_ =
-        Button(L"启用上下文调频", Context, 0, 172, 259, 300, BS_AUTOCHECKBOX);
-    Label(L"学习本机相邻词的选择，在输入时调整排序。", 0, 172, 300, 470, 23,
+        Button(L"启用上下文调频", Context, 4, 172, 259, 300, BS_AUTOCHECKBOX);
+    Label(L"学习本机相邻词的选择，在输入时调整排序。", 4, 172, 300, 470, 23,
           true);
-    Label(L"关闭后暂停学习，已学习的记录仍会保留。", 0, 172, 327, 470, 23,
+    Label(L"关闭后暂停学习，已学习的记录仍会保留。", 4, 172, 327, 470, 23,
           true);
 
-    headings_[1] = Label(L"候选窗口", 1, 28, 79, 330, 30);
-    Label(L"候选配色", 1, 28, 132, 128);
-    theme_ = Combo(ThemeChoice, 1, 162, 127, 216);
-    Label(L"候选字号（磅）", 1, 28, 180, 128);
-    fontSize_ = Edit(FontSize, 1, 162, 175, 90, 4, ES_NUMBER);
-    Label(L"候选排列", 1, 28, 228, 128);
-    orientation_ = Combo(Orientation, 1, 162, 223, 160);
-    Option(orientation_, L"横排");
-    Option(orientation_, L"竖排");
-    Label(L"候选间距", 1, 28, 276, 132);
-    spacing_ = Edit(Spacing, 1, 162, 271, 90, 4, ES_NUMBER);
-    SetWindowTextW(spacing_,
-                   std::to_wstring(draft_.appearance.spacing).c_str());
-
-    headings_[2] = Label(L"万象试打", 1, 412, 79, 270, 30);
-    Label(L"上屏结果", 1, 412, 119, 270);
-    trialOutput_ = Control(
-        L"EDIT", L"",
-        WS_TABSTOP | ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL,
-        TrialOutput, 1, 412, 144, 270, 67, true, false, WS_EX_CLIENTEDGE);
-    trialHint_ = Label(L"", 1, 412, 220, 270, 46, true);
-    trialInput_ = Control(L"EDIT", L"", WS_TABSTOP | ES_READONLY, TrialInput, 1,
-                          412, 267, 270, 30, true, false, WS_EX_CLIENTEDGE);
+    Button(L"皮肤", SkinTab, -2, 28, 73, 92, BS_PUSHLIKE | BS_CHECKBOX);
+    Button(L"显示偏好", PrefTab, -2, 128, 73, 110, BS_PUSHLIKE | BS_CHECKBOX);
+    headings_[1] = Label(L"候选窗皮肤", 1, 28, 131, 295, 32);
+    Label(L"浅色模式", 1, 28, 187, 90);
+    theme_ = Combo(ThemeChoice, 1, 120, 181, 173);
+    Button(L"编辑…", EditLight, 1, 300, 180, 76);
+    Label(L"深色模式", 1, 28, 235, 90);
+    darkTheme_ = Combo(DarkTheme, 1, 120, 229, 173);
+    Button(L"编辑…", EditDark, 1, 300, 228, 76);
+    Label(L"基础字号（磅）", 1, 28, 302, 158);
+    fontSize_ = Edit(FontSize, 1, 195, 296, 83, 4, ES_NUMBER);
+    Label(L"基础候选间距", 1, 28, 345, 158);
+    spacing_ = Edit(Spacing, 1, 195, 339, 83, 4, ES_NUMBER);
+    Label(L"皮肤若指定了字号或间距，优先使用皮肤值。", 1, 28, 387, 348, 52);
+    Label(L"候选排列", 5, 28, 144, 120);
+    orientation_ = Combo(Orientation, 5, 154, 138, 196);
+    for (auto text : {L"横排", L"竖排", L"竖排文字", L"横排 · 全屏",
+                      L"竖排 · 全屏", L"竖排文字 · 全屏"})
+      Option(orientation_, text);
+    Label(L"每页候选数", 5, 28, 193, 122);
+    pageCount_ = Combo(PageCount, 5, 154, 187, 196);
+    Option(pageCount_, L"继承 Rime 默认");
+    for (int i = 1; i <= 10; ++i)
+      Option(pageCount_, std::to_wstring(i).c_str());
+    Button(L"查看方案生效值…", CheckCounts, 5, 153, 226, 198);
+    inline_ =
+        Button(L"在应用内显示编码", Inline, 5, 28, 284, 280, BS_AUTOCHECKBOX);
+    scroll_ =
+        Button(L"滚轮切换候选页", Scroll, 5, 28, 325, 280, BS_AUTOCHECKBOX);
+    reverse_ = Button(L"向上展开时反转候选顺序", Reverse, 5, 28, 366, 310,
+                      BS_AUTOCHECKBOX);
+    headings_[2] = Label(L"候选窗预览", -2, 401, 76, 165, 32);
+    previewMode_ = Combo(PreviewMode, -2, 575, 74, 108);
+    Option(previewMode_, L"浅色");
+    Option(previewMode_, L"深色");
+    Select(previewMode_, 0);
+    preview_.Open(hwnd_, {0, 0, 1, 1});
+    const int trialPage = profile_.hasWanxiang ? -2 : -3;
+    Label(L"万象试打", trialPage, 401, 285, 140);
+    trialInput_ =
+        Control(L"EDIT", L"", WS_TABSTOP | ES_READONLY, TrialInput, trialPage,
+                401, 315, 281, 28, true, false, WS_EX_CLIENTEDGE);
+    trialHint_ = Label(L"", trialPage, 401, 354, 281, 38, true);
+    trialOutput_ = Control(L"EDIT", L"",
+                           WS_TABSTOP | ES_READONLY | ES_MULTILINE | WS_VSCROLL,
+                           TrialOutput, trialPage, 401, 399, 281, 44, true,
+                           false, WS_EX_CLIENTEDGE);
     SendMessageW(trialInput_, EM_SETCUEBANNER, TRUE,
                  reinterpret_cast<LPARAM>(L"在这里输入双拼码"));
     ImmAssociateContextEx(trialInput_, nullptr, 0);
@@ -321,8 +350,12 @@ class Window {
     SetWindowPos(trialOutput_, trialInput_, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 
-    Label(L"查找词条或编码", 2, 28, 86, 134);
+    wordsUnavailable_ = Label(
+        L"此处管理万象的个人词表。当前工作区未安装万象方案。", 2, 28, 100, 640);
+    Label(L"万象个人词表", 2, 28, 86, 134);
     search_ = Edit(WordSearch, 2, 166, 81, 275, 256);
+    SendMessageW(search_, EM_SETCUEBANNER, TRUE,
+                 reinterpret_cast<LPARAM>(L"查找词条、编码或读音"));
     count_ =
         Control(L"STATIC", L"", SS_LEFT, WordCount, 2, 459, 86, 223, 24, true);
     Label(L"词类", 2, 28, 127, 120);
@@ -363,33 +396,59 @@ class Window {
     WordHelp();
 
     status_ = Control(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, StatusText, -1, 28,
-                      -70, kMinWidth - 258, 52, true);
-    cancel_ = Button(L"关闭", IDCANCEL, -1, -202, -56, 80);
-    apply_ = Button(L"应用", IDOK, -1, -112, -56, 84, BS_DEFPUSHBUTTON);
+                      -70, kMinWidth - 410, 52, true);
+    Button(L"更改明细", Changes, -1, -358, -56, 97);
+    cancel_ = Button(L"关闭", IDCANCEL, -1, -247, -56, 80);
+    apply_ = Button(L"应用并部署", IDOK, -1, -153, -56, 125, BS_DEFPUSHBUTTON);
     busy_ = true;
     SyncControls();
     busy_ = false;
     Fonts();
     Size();
-    Page(0);
+    Page(first_ ? 4 : 0);
     Update();
   }
 
   void SyncControls() {
     Select(layout_, draft_.layout);
     Button_SetCheck(context_, draft_.context ? BST_CHECKED : BST_UNCHECKED);
-    SendMessageW(theme_, CB_RESETCONTENT, 0, 0);
-    themeOffset_ = draft_.appearance.theme ? 0 : 1;
-    if (themeOffset_)
-      Option(theme_, L"保留当前自定义配色");
-    for (const auto* label : {L"随系统", L"纸白", L"墨夜"})
-      Option(theme_, label);
-    Select(theme_, draft_.appearance.theme
-                       ? static_cast<int>(*draft_.appearance.theme)
-                       : 0);
+    skinIds_.clear();
+    for (const auto& skin : draft_.appearance.library.skins)
+      skinIds_.push_back(skin.id);
+    for (const auto& id : {draft_.appearance.light, draft_.appearance.dark})
+      if (std::ranges::find(skinIds_, id) == skinIds_.end())
+        skinIds_.push_back(id);
+    for (auto combo : {theme_, darkTheme_}) {
+      SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+      for (const auto& id : skinIds_) {
+        auto it =
+            std::ranges::find(draft_.appearance.library.skins, id, &Skin::id);
+        Option(combo, id.empty()
+                          ? L"跟随浅色"
+                          : Wide(it == draft_.appearance.library.skins.end()
+                                     ? id
+                                     : it->name)
+                                .c_str());
+      }
+      const auto& id =
+          combo == theme_ ? draft_.appearance.light : draft_.appearance.dark;
+      Select(combo, static_cast<int>(std::ranges::find(skinIds_, id) -
+                                     skinIds_.begin()));
+    }
     SetWindowTextW(fontSize_,
                    std::to_wstring(draft_.appearance.points).c_str());
-    Select(orientation_, draft_.appearance.horizontal ? 0 : 1);
+    SetWindowTextW(spacing_,
+                   std::to_wstring(draft_.appearance.spacing).c_str());
+    auto it = std::ranges::find(arrangements_, draft_.appearance.arrangement);
+    Select(orientation_, it == arrangements_.end()
+                             ? -1
+                             : static_cast<int>(it - arrangements_.begin()));
+    Select(pageCount_, draft_.rime.pageSize.value_or(0));
+    Button_SetCheck(inline_, draft_.appearance.inlinePreedit);
+    Button_SetCheck(scroll_, draft_.appearance.pagingOnScroll);
+    Button_SetCheck(reverse_, draft_.appearance.autoReverse);
+    SyncRimePage(schemas_);
+    SyncRimePage(shortcuts_);
     RefreshWords();
   }
 
@@ -411,14 +470,20 @@ class Window {
   void WordActions() {
     const bool editing = editing_.has_value();
     const bool selected = SelectedWord().has_value();
+    EnableWindow(layout_, profile_.hasWanxiang && !busy_);
+    EnableWindow(context_, profile_.hasWanxiang && !busy_);
+    EnableWindow(add_, profile_.hasWanxiang && !busy_);
     EnableWindow(edit_, !busy_ && !editing && selected);
     EnableWindow(remove_, !busy_ && !editing && selected);
-    EnableWindow(import_, !busy_ && !editing);
+    EnableWindow(import_, profile_.hasWanxiang && !busy_ && !editing);
     EnableWindow(kind_, !busy_ && !editing);
     EnableWindow(list_, !busy_ && !editing);
     EnableWindow(search_, !busy_ && !editing);
-    ShowWindow(edit_, page_ == 2 && !editing ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(cancelEdit_, page_ == 2 && editing ? SW_SHOWNA : SW_HIDE);
+    ShowWindow(edit_, page_ == 2 && profile_.hasWanxiang && !editing ? SW_SHOWNA
+                                                                     : SW_HIDE);
+    ShowWindow(cancelEdit_, page_ == 2 && profile_.hasWanxiang && editing
+                                ? SW_SHOWNA
+                                : SW_HIDE);
     SetWindowTextW(add_, editing ? L"存入草稿" : L"添加");
   }
 
@@ -506,6 +571,12 @@ class Window {
     SetFocus(list_);
   }
 
+  Pronunciations& Readings() {
+    if (!pronunciations_)
+      pronunciations_.emplace(workspace_.shared);
+    return *pronunciations_;
+  }
+
   void AddWord() {
     Word word{Selection(kind_) == 0, Utf8(TextOf(word_)), Utf8(TextOf(code_))};
     const auto weight = Utf8(TextOf(weight_));
@@ -519,7 +590,7 @@ class Window {
         Validate(
             word);  // A weight-only edit preserves the stored pronunciation.
       else
-        pronunciations_->Resolve(word);
+        Readings().Resolve(word);
       for (const auto& other : draft_.words) {
         if (&other != &original && word.fixed == other.fixed &&
             word.text == other.text && word.code == other.code)
@@ -530,9 +601,9 @@ class Window {
       original = std::move(word);
       EndWordEdit();
       if (changed)
-        Status(L"已存入草稿，点击「应用」后生效。");
+        Status(L"已存入草稿，点击「应用并部署」后生效。");
     } else {
-      pronunciations_->Resolve(word);
+      Readings().Resolve(word);
       MergeWord(draft_.words, std::move(word));
       RefreshWords();
       SetWindowTextW(word_, L"");
@@ -580,7 +651,7 @@ class Window {
                                  std::to_string(error) + "）。");
       return;
     }
-    auto incoming = Import(path, Selection(kind_) == 0, *pronunciations_);
+    auto incoming = Import(path, Selection(kind_) == 0, Readings());
     for (auto& word : incoming)
       MergeWord(draft_.words, std::move(word));
     RefreshWords();
@@ -600,7 +671,7 @@ class Window {
       if (message == WM_GETDLGCODE && lp &&
           reinterpret_cast<const MSG*>(lp)->wParam != VK_TAB)
         return DLGC_WANTMESSAGE;
-      if (message == WM_SETFOCUS && !self.busy_ && self.page_ == 1) {
+      if (message == WM_SETFOCUS && !self.busy_ && self.AppearancePage()) {
         self.trial_.Open(self.workspace_, self.hwnd_, hwnd, self.trialOutput_);
         self.trial_.Restyle(self.draft_.appearance,
                             self.profile_.draft.appearance);
@@ -673,17 +744,46 @@ class Window {
     EnableWindow(trialInput_, available && !busy_);
   }
 
+  bool AppearancePage() const { return page_ == 1 || page_ == 5; }
+  int MainPage() const { return page_ == 4 ? 0 : page_ == 5 ? 1 : page_; }
+  void Restyle() {
+    if (!AppearancePage())
+      return;
+    const auto& a = draft_.appearance;
+    const auto& id =
+        Selection(previewMode_) == 1 && !a.dark.empty() ? a.dark : a.light;
+    preview_.Restyle(workspace_, AppearancePatch(a, profile_.draft.appearance),
+                     id);
+    trial_.Restyle(a, profile_.draft.appearance);
+  }
   void Page(int page) {
-    if (page_ == 1 && page != 1)
+    if (AppearancePage() && page != 1 && page != 5)
       trial_.Close();
     page_ = page;
-    TabCtrl_SetCurSel(tabs_, page_);
+    TabCtrl_SetCurSel(tabs_, MainPage());
+    for (auto id : {SkinTab, PrefTab})
+      SendMessageW(GetDlgItem(hwnd_, id), BM_SETCHECK,
+                   (id == SkinTab && page == 1) || (id == PrefTab && page == 5),
+                   0);
     for (const auto& element : elements_)
-      ShowWindow(element.hwnd, element.page == -1 || element.page == page_
+      ShowWindow(element.hwnd, element.page == -1 || element.page == page_ ||
+                                       (element.page == -2 && AppearancePage())
                                    ? SW_SHOWNA
                                    : SW_HIDE);
-    if (page_ == 1)
+    if (page_ == 2) {
+      for (const auto& e : elements_)
+        if (e.page == 2)
+          ShowWindow(e.hwnd,
+                     (e.hwnd == wordsUnavailable_) != profile_.hasWanxiang
+                         ? SW_SHOWNA
+                         : SW_HIDE);
+    }
+    preview_.Show(AppearancePage());
+    if (AppearancePage()) {
       TrialAvailability();
+      Restyle();
+    }
+    EnableWindow(GetDlgItem(hwnd_, ToWanxiang), profile_.hasWanxiang && !busy_);
     WordActions();
     InvalidateRect(tabs_, nullptr, TRUE);
     InvalidateRect(hwnd_, nullptr, FALSE);
@@ -708,7 +808,7 @@ class Window {
       SendMessageW(element.hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font),
                    TRUE);
     }
-    TabCtrl_SetItemSize(tabs_, Px(128), Px(32));
+    TabCtrl_SetItemSize(tabs_, Px(112), Px(32));
 
     for (auto handle : {old, oldHeading})
       if (handle)
@@ -722,10 +822,17 @@ class Window {
     GetClientRect(hwnd_, &client);
     const auto extraX = std::max(0L, client.right - Px(kMinWidth));
     const int extraY = client.bottom - Px(kLayoutHeight);
+    const auto compactY = [&](int y) {
+      const int gap = std::max(0L, Px(kLayoutHeight) - client.bottom);
+      return Px(y) - MulDiv(gap, std::max(0, y - 112), 340);
+    };
     auto positions = BeginDeferWindowPos(static_cast<int>(elements_.size()));
     for (const auto& e : elements_) {
       const int x = e.x < 0 ? client.right + Px(e.x) : Px(e.x);
-      const int y = e.y < 0 ? client.bottom + Px(e.y) : Px(e.y);
+      const bool compact = e.page == 1 || e.page == 5 || e.page == -2;
+      const int y = e.y < 0   ? client.bottom + Px(e.y)
+                    : compact ? compactY(e.y)
+                              : Px(e.y);
       positions = DeferWindowPos(
           positions, e.hwnd, nullptr, x, y,
           Px(e.width) + (e.growX ? extraX : 0),
@@ -734,6 +841,9 @@ class Window {
     }
     if (positions)
       EndDeferWindowPos(positions);
+    preview_.Move(
+        {Px(401), Px(120), client.right - Px(28),
+         profile_.hasWanxiang ? compactY(270) : client.bottom - Px(110)});
     trial_.Reposition();
     if (list_) {
       ListView_SetColumnWidth(list_, 0, Px(124));
@@ -750,36 +860,146 @@ class Window {
   }
 
   bool Dirty() const { return draft_ != profile_.draft || invalidAppearance_; }
+  bool WanxiangChanged() const {
+    return draft_.layout != profile_.draft.layout ||
+           draft_.context != profile_.draft.context ||
+           draft_.words != profile_.draft.words;
+  }
   bool NeedsSetup() const {
-    return migrationPending_ || !profile_.enabled || profile_.draft.layout < 0;
+    return first_ && draft_.layout >= 0 && (!Dirty() || WanxiangChanged()) &&
+           (!profile_.enabled || migrationPending_);
   }
 
+  std::vector<std::wstring> ChangesPending() const {
+    std::vector<std::wstring> changes;
+    const auto& old = profile_.draft;
+    const auto& now = draft_.appearance;
+    const auto& was = old.appearance;
+    auto skinName = [&](const std::string& id) {
+      const auto it = std::ranges::find(now.library.skins, id, &Skin::id);
+      return id.empty()
+                 ? std::wstring(L"跟随浅色")
+                 : Wide(it != now.library.skins.end() && !it->name.empty()
+                            ? it->name
+                            : id);
+    };
+    for (const auto& skin : now.library.skins) {
+      const auto it = std::ranges::find(was.library.skins, skin.id, &Skin::id);
+      if (it == was.library.skins.end() || skin != *it)
+        changes.push_back(L"个人皮肤：" + skinName(skin.id));
+    }
+    if (now.light != was.light)
+      changes.push_back(L"浅色皮肤：" + skinName(now.light));
+    if (now.dark != was.dark)
+      changes.push_back(L"深色皮肤：" + skinName(now.dark));
+    if (now.points != was.points)
+      changes.push_back(L"基础字号：" + std::to_wstring(now.points) + L" 磅");
+    if (now.spacing != was.spacing)
+      changes.push_back(L"基础候选间距：" + std::to_wstring(now.spacing));
+    if (now.arrangement != was.arrangement)
+      changes.push_back(L"候选排列：" + TextOf(orientation_));
+    if (now.inlinePreedit != was.inlinePreedit)
+      changes.push_back(L"应用内编码显示");
+    if (now.pagingOnScroll != was.pagingOnScroll)
+      changes.push_back(L"滚轮翻页");
+    if (now.autoReverse != was.autoReverse)
+      changes.push_back(L"向上展开时的候选顺序");
+    if (draft_.rime.enabledSchemas != old.rime.enabledSchemas)
+      changes.push_back(L"启用方案与顺序");
+    if (draft_.rime.pageSize != old.rime.pageSize)
+      changes.push_back(L"每页候选数：" +
+                        (draft_.rime.pageSize
+                             ? std::to_wstring(*draft_.rime.pageSize)
+                             : L"继承 Rime 默认"));
+    if (draft_.rime.menuHotkeys != old.rime.menuHotkeys)
+      changes.push_back(L"方案菜单快捷键");
+    if (draft_.rime.switchKeys != old.rime.switchKeys)
+      changes.push_back(L"中英文切换键");
+    if (draft_.layout != old.layout || NeedsSetup())
+      changes.push_back(L"万象输入键位");
+    if (draft_.context != old.context)
+      changes.push_back(L"万象上下文学习");
+    if (draft_.words != old.words)
+      changes.push_back(L"万象个人词表");
+    return changes;
+  }
+  std::wstring ChangeSummary() const {
+    std::wstring text;
+    for (const auto& name : ChangesPending()) {
+      if (!text.empty())
+        text += L"\r\n";
+      text += name;
+    }
+    return text.empty() ? L"没有待应用的更改。" : text;
+  }
+  void DiagnosticsDialog() {
+    std::wstring details = L"共享目录：" + workspace_.shared.wstring() +
+                           L"\n用户目录：" + workspace_.user.wstring();
+    std::ifstream stream(workspace_.shared / "resource-version.txt");
+    std::string ver;
+    if (std::getline(stream, ver))
+      details += L"\n资源版本：" + Wide(ver);
+    if (profile_.hasWanxiang)
+      details +=
+          fs::is_regular_file(workspace_.shared / "wanxiang-lts-zh-hans.gram")
+              ? L"\n万象语言模型：已安装"
+              : L"\n万象语言模型：缺少模型文件";
+    details += L"\n部署器：" + workspace_.deployer.wstring();
+    const auto logs = workspace_.isolated
+                          ? workspace_.user / L"logs"
+                          : fs::temp_directory_path() / L"rime.weasel";
+    const TASKDIALOG_BUTTON buttons[] = {{101, L"打开用户目录"},
+                                         {102, L"打开日志目录"}};
+    TASKDIALOGCONFIG dlg{sizeof(dlg)};
+    dlg.hwndParent = hwnd_;
+    dlg.pszWindowTitle = L"配置与诊断";
+    dlg.pszContent = details.c_str();
+    dlg.cButtons = 2;
+    dlg.pButtons = buttons;
+    dlg.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+    int selected = 0;
+    TaskDialogIndirect(&dlg, &selected, nullptr, nullptr);
+    if (selected == 101 || selected == 102) {
+      auto path = selected == 101 ? workspace_.user : logs;
+      if (!fs::is_directory(path))
+        Status(L"该目录尚未创建。", true);
+      else if (reinterpret_cast<INT_PTR>(
+                   ShellExecuteW(hwnd_, L"open", path.c_str(), nullptr, nullptr,
+                                 SW_SHOWNORMAL)) <= 32)
+        Status(L"无法打开所选目录。", true);
+    }
+  }
   void Update() {
     EnableWindow(apply_, !busy_ && !editing_ && !invalidAppearance_ &&
-                             draft_.layout >= 0 &&
+                             (!WanxiangChanged() || draft_.layout >= 0) &&
                              (Dirty() || NeedsSetup() || failed_));
     SetWindowTextW(cancel_, Dirty() || editing_ || busy_ ? L"取消" : L"关闭");
-    SetWindowTextW(apply_, failed_ ? L"重试" : L"应用");
+    SetWindowTextW(apply_, failed_ ? L"重试部署" : L"应用并部署");
+    EnableWindow(GetDlgItem(hwnd_, Changes),
+                 !busy_ && (Dirty() || NeedsSetup()));
     if (busy_)
       Status(L"正在编译输入方案和外观，请稍候…");
     else if (editing_)
       Status(L"正在编辑词条。存入草稿或取消编辑后可应用。");
     else if (invalidAppearance_)
       Status(L"字号请输入 8–48；间距请输入 0–60。", true);
-    else if (draft_.layout < 0)
+    else if ((WanxiangChanged() || (first_ && !Dirty())) && draft_.layout < 0)
       Status(L"请选择输入键位。");
     else if (Dirty() || NeedsSetup())
-      Status(L"有待应用的更改。");
+      Status(L"有 " + std::to_wstring(ChangesPending().size()) +
+             L" 项未应用。");
     else
       Status(L"设置已是最新。");
   }
 
   void ReadAppearance() {
-    const int selected = Selection(theme_) - themeOffset_;
-    draft_.appearance.theme = selected >= 0
-                                  ? std::optional(static_cast<Theme>(selected))
-                                  : std::nullopt;
-    draft_.appearance.horizontal = Selection(orientation_) == 0;
+    const int selected = Selection(theme_);
+    if (selected >= 0)
+      draft_.appearance.light = skinIds_[selected];
+    if (Selection(darkTheme_) >= 0)
+      draft_.appearance.dark = skinIds_[Selection(darkTheme_)];
+    if (Selection(orientation_) >= 0)
+      draft_.appearance.arrangement = arrangements_[Selection(orientation_)];
     auto read = [](HWND input, int min, int max,
                    int original) -> std::optional<int> {
       auto text = TextOf(input);
@@ -807,6 +1027,8 @@ class Window {
     if (value)
       trial_.Close();
     busy_ = value;
+    EnableWindow(schemas_, !value);
+    EnableWindow(shortcuts_, !value);
     for (const auto& e : elements_)
       if (GetWindowLongPtrW(e.hwnd, GWL_STYLE) & WS_TABSTOP)
         EnableWindow(e.hwnd, !value);
@@ -819,13 +1041,21 @@ class Window {
     if (!IsWindowEnabled(apply_))
       return;
     std::optional<Migration> confirmed;
-    auto migration = InspectMigration(workspace_);
+    auto migration = NeedsSetup() || WanxiangChanged()
+                         ? InspectMigration(workspace_)
+                         : Migration{};
+    if (NeedsSetup())
+      confirmed = migration;
     if (!migration.missing.empty()) {
       std::wstring message = L"以下方案缺少源文件，迁移后将停用：\n";
       for (const auto& id : migration.missing)
         message += L"  " + Wide(id) + L"\n";
       message += L"\n迁移后启用（保持可用方案的顺序）：\n";
-      for (const auto& id : migration.kept)
+      const auto& enabled =
+          draft_.rime.enabledSchemas != profile_.draft.rime.enabledSchemas
+              ? draft_.rime.enabledSchemas
+              : migration.kept;
+      for (const auto& id : enabled)
         message += L"  " + Wide(id) + L"\n";
       message +=
           L"\n原清单将备份到用户目录。补齐旧方案源文件后可恢复。确认迁移并应用"
@@ -881,7 +1111,7 @@ class Window {
     tab.pszText = name;
     tab.cchTextMax = static_cast<int>(std::size(name));
     TabCtrl_GetItem(tabs_, page, &tab);
-    const bool selected = page == page_;
+    const bool selected = page == MainPage();
     const bool highContrast = HighContrast();
     FillRect(dc, &bounds, Surface());
     InflateRect(&bounds, -Px(3), -Px(1));
@@ -1003,10 +1233,94 @@ class Window {
             draft_.context = Button_GetCheck(context_) == BST_CHECKED;
             Update();
             break;
+          case ToWanxiang:
+            Page(4);
+            break;
+          case ToSchemas:
+            Page(0);
+            break;
+          case SkinTab:
+            Page(1);
+            break;
+          case PrefTab:
+            Page(5);
+            break;
+          case PreviewMode:
+            if (HIWORD(wp) == CBN_SELCHANGE)
+              Restyle();
+            break;
+          case DarkTheme:
           case ThemeChoice:
           case Orientation:
             if (HIWORD(wp) == CBN_SELCHANGE)
               ReadAppearance();
+            break;
+          case EditLight:
+          case EditDark: {
+            const bool dark = LOWORD(wp) == EditDark;
+            auto id = dark && !draft_.appearance.dark.empty()
+                          ? draft_.appearance.dark
+                          : draft_.appearance.light;
+            auto defaults = profile_.styleDefaults;
+            defaults["font_point"] = std::to_string(draft_.appearance.points);
+            defaults["layout/candidate_spacing"] =
+                std::to_string(draft_.appearance.spacing);
+            if (EditSkin(hwnd_, draft_.appearance.library, id, defaults)) {
+              (dark ? draft_.appearance.dark : draft_.appearance.light) = id;
+              busy_ = true;
+              SyncControls();
+              busy_ = false;
+              Select(previewMode_, dark ? 1 : 0);
+              Restyle();
+              Update();
+            }
+            break;
+          }
+          case Inline:
+          case Scroll:
+          case Reverse:
+            draft_.appearance.inlinePreedit =
+                Button_GetCheck(inline_) == BST_CHECKED;
+            draft_.appearance.pagingOnScroll =
+                Button_GetCheck(scroll_) == BST_CHECKED;
+            draft_.appearance.autoReverse =
+                Button_GetCheck(reverse_) == BST_CHECKED;
+            Restyle();
+            Update();
+            break;
+          case PageCount:
+            if (HIWORD(wp) == CBN_SELCHANGE) {
+              int n = Selection(pageCount_);
+              draft_.rime.pageSize = n ? std::optional(n) : std::nullopt;
+              Update();
+            }
+            break;
+          case CheckCounts: {
+            auto message = L"全局每页候选数：" +
+                           std::to_wstring(profile_.catalog.defaultPageSize) +
+                           L"\n";
+            for (const auto& schema : profile_.catalog.schemas)
+              if (std::ranges::find(profile_.draft.rime.enabledSchemas,
+                                    schema.id) !=
+                  profile_.draft.rime.enabledSchemas.end()) {
+                message += L"\n" + Wide(schema.name) + L"：" +
+                           (schema.pageSize ? std::to_wstring(*schema.pageSize)
+                                            : L"尚无部署值");
+                if (!schema.lightScheme.empty())
+                  message += L" · 浅色：" + Wide(schema.lightScheme);
+                if (!schema.darkScheme.empty())
+                  message += L" · 深色：" + Wide(schema.darkScheme);
+                if (!schema.layout.empty())
+                  message += L" · 排列：" + Wide(schema.layout);
+              }
+            MessageBoxW(hwnd_, message.c_str(), L"方案候选数与样式覆盖", MB_OK);
+            break;
+          }
+          case Diagnostics:
+            DiagnosticsDialog();
+            break;
+          case Changes:
+            MessageBoxW(hwnd_, ChangeSummary().c_str(), L"待应用的更改", MB_OK);
             break;
           case FontSize:
           case Spacing:
@@ -1054,7 +1368,8 @@ class Window {
         return 0;
 #ifdef WEASEL_TRIAL_CAPTURE
       case WM_APP + 3:
-        if (workspace_.isolated && page_ == 1 && trial_.CandidateWindow()) {
+        if (workspace_.isolated && AppearancePage() &&
+            trial_.CandidateWindow()) {
           const auto path = workspace_.user.parent_path() /
                             (L"trial-frame-" + std::to_wstring(wp) + L".bmp");
           return SaveTrialFrame(hwnd_, trial_.CandidateWindow(), path);
@@ -1062,12 +1377,14 @@ class Window {
         return 0;
 #endif
       case kAppearanceChanged:
-        trial_.Restyle(draft_.appearance, profile_.draft.appearance);
+        Restyle();
         return 0;
       case kDeployed: {
         std::unique_ptr<ApplyResult> result(reinterpret_cast<ApplyResult*>(lp));
         failed_ = !result->error.empty();
-        const bool finishFirstRun = !failed_ && first_ && !workspace_.isolated;
+        const bool finishFirstRun = !failed_ && first_ &&
+                                    result->deployed->enabled &&
+                                    !workspace_.isolated;
         if (!failed_) {
           migrationPending_ = false;
           profile_ = std::move(*result->deployed);
@@ -1103,6 +1420,7 @@ class Window {
           DestroyWindow(hwnd_);
         return 0;
       case WM_DESTROY:
+        preview_.Close();
         trial_.Close();
         DeleteObject(paper_);
         DeleteObject(ink_);
@@ -1121,7 +1439,7 @@ class Window {
   std::optional<Pronunciations> pronunciations_;
   Draft draft_;
   Trial trial_;
-  HWND trialInput_{}, trialOutput_{}, trialHint_{};
+  HWND wordsUnavailable_{}, trialInput_{}, trialOutput_{}, trialHint_{};
   HWND hwnd_{}, tabs_{}, status_{}, apply_{}, cancel_{};
   HWND layout_{}, context_{}, theme_{}, fontSize_{}, orientation_{}, spacing_{};
   HWND list_{}, kind_{}, word_{}, code_{}, remove_{}, wordHelp_{}, inputHelp_{};
@@ -1137,7 +1455,14 @@ class Window {
   std::vector<Element> elements_;
   int dpi_ = 96;
   int page_ = 0;
-  int themeOffset_ = 0;
+  CandidatePreview preview_;
+  std::vector<std::string> skinIds_;
+  static constexpr std::array<std::string_view, 6> arrangements_{
+      "horizontal",          "vertical",
+      "vertical_text",       "horizontal+fullscreen",
+      "vertical+fullscreen", "vertical_text+fullscreen"};
+  HWND schemas_{}, shortcuts_{}, darkTheme_{}, previewMode_{}, inline_{},
+      scroll_{}, reverse_{}, pageCount_{};
   bool migrationPending_ = false;
   bool busy_ = false;
   bool failed_ = false;
@@ -1238,9 +1563,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
            msg.wParam == VK_NEXT) &&
           IsWindowEnabled(GetDlgItem(hwnd, Tabs))) {
         auto tab = GetDlgItem(hwnd, Tabs);
-        const int delta =
-            msg.wParam == VK_PRIOR || GetKeyState(VK_SHIFT) < 0 ? 2 : 1;
-        TabCtrl_SetCurSel(tab, (TabCtrl_GetCurSel(tab) + delta) % 3);
+        const int delta = msg.wParam == VK_PRIOR || GetKeyState(VK_SHIFT) < 0
+                              ? TabCtrl_GetItemCount(tab) - 1
+                              : 1;
+        TabCtrl_SetCurSel(
+            tab, (TabCtrl_GetCurSel(tab) + delta) % TabCtrl_GetItemCount(tab));
         NMHDR notice{tab, Tabs, TCN_SELCHANGE};
         SendMessageW(hwnd, WM_NOTIFY, Tabs, reinterpret_cast<LPARAM>(&notice));
         SetFocus(tab);

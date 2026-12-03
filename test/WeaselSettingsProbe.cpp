@@ -7,6 +7,7 @@
 #include "Settings.h"
 #include "PatchYaml.h"
 #include "rime_api.h"
+#include <WeaselRimeStyle.h>
 
 using namespace settings;
 
@@ -91,6 +92,87 @@ void ApplyOrThrow(const Workspace& w,
 
 int wmain(int argc, wchar_t** argv) {
   try {
+    if (argc == 5 && std::wstring_view(argv[4]) == L"/generic") {
+      Workspace w{argv[1], argv[2], argv[3], true};
+      CheckWorkspace(w);
+      Check(!fs::exists(w.user), "probe needs a new directory");
+      fs::create_directories(w.user);
+      const auto selection = w.user / "default.custom.yaml";
+      const std::string originalList =
+          "patch:\n  schema_list: [{schema: probe_letters}] # keep this list\n";
+      Write(selection, originalList);
+      const auto initial = Load(w);
+      Check(!initial.hasWanxiang, "generic shared directory contains Wanxiang");
+      auto draft = initial.draft;
+      draft.appearance.points = draft.appearance.points == 18 ? 19 : 18;
+      ApplyOrThrow(w, initial, draft);
+      Check(Read(selection) == originalList &&
+                !fs::exists(w.user / "wanxiang.custom.yaml") &&
+                Load(w).draft == draft,
+            "appearance touched scheme settings");
+      const Yaml compiled(Read(w.user / "build" / "weasel.yaml"));
+      Check(Scalar(compiled.Root().Path("style/font_point")) ==
+                std::to_string(draft.appearance.points),
+            "appearance not deployed");
+      std::cout << "Passed: appearance-only deployment without Wanxiang\n";
+      const auto before = Load(w);
+      draft = before.draft;
+      auto& a = draft.appearance;
+      auto skin = a.library.skins.front();
+      skin.id = "weasel_personal_1";
+      skin.name = "测试：个人 #1";
+      skin.personal = true;
+      skin.metrics["layout/corner_radius"] = "17";
+      skin.metrics["font_point"] = "21";
+      skin.colors["color_format"] = "argb";
+      skin.colors["back_color"] = "0xff123456";
+      a.library.skins.push_back(skin);
+      std::ranges::sort(a.library.skins, {}, &Skin::id);
+      a.dark = skin.id;
+      a.arrangement = "horizontal";
+      a.pagingOnScroll = true;
+      draft.rime.pageSize = 6;
+      draft.rime.menuHotkeys = std::vector<std::string>{"F4", "Control+grave"};
+      draft.rime.switchKeys[0] = "commit_code";
+      draft.rime.enabledSchemas.insert(draft.rime.enabledSchemas.begin(),
+                                       "probe_symbols");
+      ApplyOrThrow(w, before, draft);
+      const auto edited = Load(w);
+      Check(edited.draft == draft && edited.catalog.defaultPageSize == 6,
+            "generic options or skin failed to reopen");
+      auto dll = LoadLibraryExW((w.deployer.parent_path() / "rime.dll").c_str(),
+                                nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+      Check(dll != nullptr, "missing deployer runtime");
+      auto get = reinterpret_cast<decltype(&rime_get_api)>(
+          GetProcAddress(dll, "rime_get_api"));
+      auto* api = get();
+      RimeConfig config{};
+      Check(api->config_load_string(
+                &config, Read(w.user / "build" / "weasel.yaml").c_str()),
+            "cannot load compiled style");
+      weasel::UIStyle light, dark;
+      weasel::RimeStyleReader reader(api);
+      reader.Load(&config, light, true, draft.appearance.light);
+      reader.Load(&config, dark, true, skin.id);
+      Check(light.font_point == draft.appearance.points &&
+                dark.font_point == 21 && dark.round_corner_ex == 17 &&
+                static_cast<unsigned>(dark.back_color) == 0xff563412 &&
+                dark.layout_type == light.layout_type && dark.paging_on_scroll,
+            "runtime skin resolution differs from deployed selection");
+      api->config_close(&config);
+      FreeLibrary(dll);
+      auto inherited = edited.draft;
+      inherited.rime.menuHotkeys.reset();
+      inherited.rime.switchKeys[0].reset();
+      inherited.rime.pageSize.reset();
+      ApplyOrThrow(w, edited, inherited);
+      Check(Load(w).draft == inherited &&
+                Read(selection).find("menu/page_size") == std::string::npos,
+            "inherit left an override");
+      std::cout << "Passed: named personal skin with dark-mode metrics, scheme "
+                   "ordering, menu keys, page size and inheritance\n";
+      return 0;
+    }
     Check(argc == 4, "usage: SettingsProbe SHARED USER DEPLOYER");
     Workspace w{argv[1], argv[2], argv[3], true};
     CheckWorkspace(w);
@@ -132,9 +214,10 @@ int wmain(int argc, wchar_t** argv) {
     auto draft = prior.draft;
     draft.layout = 0;
     draft.context = true;
-    draft.appearance.theme = Theme::Ink;
+    draft.appearance.light = "ink";
+    draft.appearance.dark = "ink";
     draft.appearance.points = 18;
-    draft.appearance.horizontal = false;
+    draft.appearance.arrangement = "vertical";
     draft.appearance.spacing = 19;
     for (auto& word : Import(source, true, pronunciations))
       MergeWord(draft.words, std::move(word));
@@ -172,6 +255,7 @@ int wmain(int argc, wchar_t** argv) {
           "migration without consent changed settings");
     ApplyOrThrow(w, prior, draft, migration);
     const auto deployed = Load(w);
+    draft.rime.enabledSchemas = migration.kept;
     Check(deployed.enabled && deployed.draft == draft,
           "saved state differs from draft");
     Check(Read(main).find(preserved) != std::string::npos,

@@ -1,5 +1,8 @@
 #pragma once
 
+#include "RimeOptions.h"
+#include "Skins.h"
+
 #include <exception>
 #include <filesystem>
 #include <optional>
@@ -18,11 +21,11 @@ struct Workspace {
   bool isolated = false;
 };
 
-enum class Theme { System, Paper, Ink };
 struct Appearance {
-  std::optional<Theme> theme;
+  SkinLibrary library;
+  std::string light, dark, arrangement;
+  bool inlinePreedit = false, pagingOnScroll = false, autoReverse = false;
   int points = 14;
-  bool horizontal = true;
   int spacing = 14;
   bool operator==(const Appearance&) const = default;
 };
@@ -39,6 +42,7 @@ struct Draft {
   int layout = -1;
   bool context = false;
   Appearance appearance;
+  RimeOptions rime;
   std::vector<Word> words;
   bool operator==(const Draft&) const = default;
 };
@@ -52,6 +56,9 @@ struct Migration {
 struct Profile {
   Draft draft;
   bool enabled = false;
+  bool hasWanxiang = false;
+  RimeCatalog catalog;
+  std::map<std::string, std::string> styleDefaults;
 };
 
 inline constexpr const wchar_t* kLayouts[] = {
@@ -87,7 +94,6 @@ void MergeWord(std::vector<Word>& words, Word word);
 void Validate(const Word& word);
 
 // Build the same style overrides for Apply and the in-memory trial preview.
-using StylePatch = std::vector<std::pair<std::string, std::string>>;
 StylePatch AppearancePatch(const Appearance& draft, const Appearance& original);
 
 // Empty result means deployment succeeded. Failed deployment retains the draft.

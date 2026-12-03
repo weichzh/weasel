@@ -29,7 +29,8 @@ class WeaselPanel {
   void DestroyWindow();
   // release all resources associated with this panel (window + shared devices)
   void ReleaseAllResources();
-  BOOL Create(HWND parent, bool preview_mode = false, bool owned_popup = false);
+  BOOL Create(HWND parent, bool preview_mode = false, bool owned_popup = false,
+              bool embedded = false);
   void SetPreviewMode(bool enabled) { m_preview_mode = enabled; }
   bool GetIsReposition() { return m_istorepos; }
 
@@ -129,6 +130,7 @@ class WeaselPanel {
   HWND m_parent = nullptr;
   bool m_preview_mode = false;
   bool m_ownedPopup = false;
+  bool m_embedded = false;
   bool m_preview_positioned = false;
   bool m_preview_detached = false;
   bool m_dragging = false;

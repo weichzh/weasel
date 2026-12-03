@@ -1,10 +1,10 @@
 [CmdletBinding()]
-param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split)
+param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split, [switch] $DisplayOnly)
 if ($Split) { $Trial = $true }
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/PersonalTestBuild.ps1"
 $run = (New-Item -ItemType Directory "$testRepo/build/wanxiang/settings-ui-$([Guid]::NewGuid().ToString('N'))").FullName
-$shared = & "$testRepo/tools/wanxiang/Prepare.ps1" -Offline
+$shared = if (!$DisplayOnly) { & "$testRepo/tools/wanxiang/Prepare.ps1" -Offline }
 $program = New-TestProgram $run $Platform -Settings
 $exe = "$program/WeaselSettings.exe"
 
@@ -13,6 +13,8 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class SettingsGuiTest {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string klass, string name);
+    [DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr hwnd, int id);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
@@ -106,6 +108,11 @@ function Choose([int] $Control, [int] $Index) {
     $item = Item $Control
     Send $item 0x014e $Index # CB_SETCURSEL
     [void][SettingsGuiTest]::SendMessageW($hwnd, 0x0111, [IntPtr](0x10000 + $Control), $item)
+}
+function Choose-Theme([string] $Name) {
+    $index = [SettingsGuiTest]::SendMessageW((Item 103), 0x0158, [IntPtr](-1), $Name).ToInt32()
+    if ($index -lt 0) { throw "Missing palette: $Name" }
+    Choose 103 $index
 }
 function Click([IntPtr] $Target) {
     if (![SettingsGuiTest]::PostMessageW($Target, 0x00f5, [IntPtr]::Zero, [IntPtr]::Zero)) {
@@ -283,8 +290,8 @@ function Capture-MinimumWords {
     }
 }
 
-function Open-Settings([string] $User, [switch] $Daily) {
-    $arguments = @('/workspace', "`"$shared`"", "`"$User`"")
+function Open-Settings([string] $User, [switch] $Daily, [string] $Data = $shared) {
+    $arguments = @('/workspace', "`"$Data`"", "`"$User`"")
     if (!$Daily) { $arguments = @('/first-run') + $arguments }
     $p = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
     Wait-Until { $p.Refresh(); $p.MainWindowHandle -ne 0 } 'Settings window did not open'
@@ -292,11 +299,63 @@ function Open-Settings([string] $User, [switch] $Daily) {
 }
 
 Write-Host "Evidence: $run"
+# Exercise the same generic window as a standard (non-Wanxiang) installation.
+$generic = New-GenericSettingsData $run
+$p = Open-Settings "$run/display-only" -Daily -Data $generic
+$previousDpi = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
+try {
+    $hwnd = $p.MainWindowHandle
+    $dpi = [SettingsGuiTest]::GetDpiForWindow($hwnd)
+    $frame = Bounds $hwnd
+    $client = [SettingsGuiTest]::ClientBounds($hwnd)
+    $width = [int](710 * $dpi / 96) + $frame.Right - $frame.Left - $client.Right + $client.Left
+    $height = [int](490 * $dpi / 96) + $frame.Bottom - $frame.Top - $client.Bottom + $client.Top
+    [void][SettingsGuiTest]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $width, $height, 0x16)
+    Write-Host "显示验收：$dpi DPI，最小客户区 710 × 490 DIP"
+    Capture 'schemes-minimum'
+    Send (Item 100) 0x0100 0x27
+    Write-Text 104 '48'
+    Choose-Theme '青天／Azure'
+    $darkIndex = [SettingsGuiTest]::SendMessageW((Item 122), 0x0158, [IntPtr](-1), '墨池／Ink').ToInt32()
+    if ($darkIndex -lt 0) { throw 'Missing Ink palette' }
+    Choose 122 $darkIndex
+    Click (Item 128)
+    Wait-Until { [SettingsGuiTest]::IsWindowVisible((Item 105)) } 'No display preferences'
+    Choose 105 2 # vertical text (not an ordinary vertical list)
+    $hostWindow = [IntPtr]::Zero
+    do {
+        $hostWindow = [SettingsGuiTest]::FindWindowExW($hwnd, $hostWindow, 'Static', $null)
+        if ($hostWindow -eq [IntPtr]::Zero) { throw 'No embedded real WeaselPanel' }
+        $panel = [SettingsGuiTest]::FindWindowExW($hostWindow, [IntPtr]::Zero, 'WeaselPanel', 'WeaselPanel')
+    } until ($panel -ne [IntPtr]::Zero)
+    $viewport = [SettingsGuiTest]::ClientBounds($hostWindow)
+    $original = Bounds $panel
+    if ($original.Bottom -gt $viewport.Bottom) {
+        Send $hostWindow 0x115 7 # WM_VSCROLL / SB_BOTTOM
+        $end = Bounds $panel
+        if ($end.Top -ge $original.Top -or $end.Bottom -gt $viewport.Bottom + 1) { throw 'Cannot scroll to the last pixel of the preview' }
+    }
+    Capture 'vertical-light-minimum'
+    Choose 134 1
+    Capture 'vertical-dark-minimum'
+    Send (Item 100) 0x0100 0x27
+    if ([SettingsGuiTest]::IsWindowVisible((Item 107))) { throw 'Generic workspace offered the Wanxiang word editor' }
+    Send (Item 100) 0x0100 0x27
+    Capture 'shortcuts-minimum'
+    Click (Item 2)
+    Wait-Until { [SettingsGuiTest]::Dialog($p.Id) -ne 0 } 'Missing discard dialog'
+    Click ([SettingsGuiTest]::GetDlgItem([SettingsGuiTest]::Dialog($p.Id), 6))
+    if (!$p.WaitForExit(5000) -or (Test-Path "$run/display-only")) { throw 'Display-only run wrote to the workspace' }
+} finally {
+    [void][SettingsGuiTest]::SetThreadDpiAwarenessContext($previousDpi)
+    if (!$p.HasExited) { $p.Kill() }
+}
+if ($DisplayOnly) { return }
 $p = Open-Settings "$run/cancelled"
 try {
     $hwnd = $p.MainWindowHandle
     $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
-    if ($p.MainWindowTitle -cne "小狼毫设置 · 万象 $version") {
+    if ($p.MainWindowTitle -cne "小狼毫设置 $version") {
         throw "Unexpected settings title: $($p.MainWindowTitle)"
     }
     if ([SettingsGuiTest]::IsWindowEnabled((Item 1))) { throw 'Fresh setup picked a layout automatically' }
@@ -321,7 +380,7 @@ try {
     Send (Item 100) 0x0100 0x27 # right arrow while tab control is navigating
     if (![SettingsGuiTest]::IsWindowVisible((Item 103))) { throw 'Appearance tab did not open' }
     if ([SettingsGuiTest]::IsWindowEnabled((Item 114))) { throw 'Undeployed trial must not fall back to full pinyin' }
-    Choose 103 2
+    Choose-Theme '墨夜'
     [void][SettingsGuiTest]::SendMessageW((Item 104), 0x000c, [IntPtr]::Zero, '18')
     Capture 'appearance'
     Send (Item 100) 0x0100 0x27
@@ -428,7 +487,7 @@ try {
         throw 'Deployment lost the pronunciation edit or the homophone'
     }
     $dictionary = Get-Content "$run/user/weasel_settings_fixed.dict.yaml" -Raw
-    if ((Get-Content "$run/user/weasel.custom.yaml" -Raw) -notmatch 'style/font_point: 18' -or
+    if ((Get-Content "$run/user/weasel.custom.yaml" -Raw) -notmatch 'style/font_point: ["'']?18["'']?' -or
         $dictionary -notmatch "验收新邮箱`tzzqm`t987654" -or $dictionary -notmatch "验收备用`tzzqm`t4321" -or
         $dictionary -match '临时移除|验收邮箱') {
         throw 'Deployment did not save the GUI draft'
@@ -483,7 +542,7 @@ try {
                 $panel = [SettingsGuiTest]::Panel($p.Id)
                 if ($panel -eq [IntPtr]::Zero) { throw 'No rendered candidate window' }
                 Capture-Trial 'trial-ink-page2' 1
-                Choose 103 1 # Paper
+                Choose-Theme '纸白'
                 Start-Sleep -Milliseconds 250
                 Capture-Trial 'trial-paper-page2' 2
                 $normal = Bounds $panel
@@ -565,7 +624,7 @@ try {
                 if ((Read-Text (Item 115)) -or [SettingsGuiTest]::Panel($p.Id) -ne [IntPtr]::Zero) { throw 'Page switch retained the trial' }
                 # Revert only the preview changes, so Close has no draft to discard.
                 Send (Item 100) 0x0100 0x25
-                Choose 103 2
+                Choose-Theme '墨夜'
                 Choose 105 0
             }
             $afterTrial = Get-ChildItem "$run/user" -Recurse -File |

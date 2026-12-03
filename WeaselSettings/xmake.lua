@@ -10,7 +10,7 @@ target("WeaselSettings")
 
   add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "YAML_DECLARE_STATIC")
   add_includedirs("vendor/libyaml/include")
-  add_files("Main.cpp", "Settings.cpp", "Trial.cpp", "Yaml.cpp")
+  add_files("Main.cpp", "Settings.cpp", "Trial.cpp", "CandidatePreview.cpp", "RimeOptions.cpp", "RimePages.cpp", "Skins.cpp", "SkinEditor.cpp", "Yaml.cpp")
   add_files("WeaselSettings.rc", "WeaselSettings.manifest")
 
   add_files("vendor/libyaml/src/api.c", {

@@ -51,3 +51,38 @@ function New-TestProgram([string]$Run, [string]$Platform, [switch]$Settings) {
     Copy-Item -LiteralPath $inputs -Destination $program
     return $program
 }
+
+# Tiny standalone Rime schemes for deployment tests. Do not depend on an
+# untracked plum installation under output/data or on the Wanxiang payload.
+function New-GenericSettingsData([string]$Run) {
+    $dir = (New-Item -ItemType Directory (Join-Path $Run 'generic-data')).FullName
+    Copy-Item -LiteralPath "$testRepo/output/data/weasel.yaml" -Destination $dir
+    @"
+config_version: "1"
+schema_list: [{schema: probe_letters}, {schema: probe_missing}]
+menu: {page_size: 5}
+switcher: {hotkeys: [Control+grave, F4]}
+ascii_composer:
+  switch_key: {Shift_L: inline_ascii, Shift_R: commit_text}
+"@ | Set-Content -LiteralPath "$dir/default.yaml" -Encoding utf8
+    foreach ($id in 'probe_letters', 'probe_symbols') {
+        @"
+schema: {schema_id: $id, name: $id, version: "1"}
+engine:
+  processors: [ascii_composer, speller, selector, express_editor]
+  segmentors: [ascii_segmentor, abc_segmentor, fallback_segmentor]
+  translators: [table_translator]
+translator: {dictionary: probe_letters}
+"@ | Set-Content -LiteralPath "$dir/$id.schema.yaml" -Encoding utf8
+    }
+    @"
+---
+name: probe_letters
+version: "1"
+sort: original
+...
+甲`tj
+乙`ty
+"@ | Set-Content -LiteralPath "$dir/probe_letters.dict.yaml" -Encoding utf8
+    return $dir
+}

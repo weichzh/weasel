@@ -25,6 +25,18 @@ class RimeStyleReader {
             UIStyle& style,
             bool initialize,
             const std::string& color_scheme = {}) {
+    // Complete Weasel skins add visual metrics to a named palette. Legacy
+    // palettes have no entry here and keep using the regular style settings.
+    skin_prefix_.clear();
+    if (initialize) {
+      char id[256]{};
+      if (!color_scheme.empty() ||
+          rime_api->config_get_string(config, "style/color_scheme", id,
+                                      sizeof(id)))
+        skin_prefix_ = "weasel_skins/" +
+                       (color_scheme.empty() ? std::string(id) : color_scheme) +
+                       "/";
+    }
     const std::function<void(std::wstring&)> rmspace = [](std::wstring& str) {
       str = std::regex_replace(str, std::wregex(L"\\s*(,|:|^|$)\\s*"), L"$1");
     };
@@ -407,6 +419,8 @@ class RimeStyleReader {
     value = fallback;
   }
 
+  std::string skin_prefix_;
+
   template <typename T>
   void _RimeGetIntStr(RimeConfig* config,
                       const char* key,
@@ -414,6 +428,21 @@ class RimeStyleReader {
                       const char* fb_key = nullptr,
                       const void* fb_value = nullptr,
                       const std::function<void(T&)>& func = nullptr) {
+    // Styling never overrides layout direction, inline preedit or input
+    // behavior.
+    std::string skin_key;
+    if (!skin_prefix_.empty()) {
+      const std::string_view path(key);
+      if (path == "style/font_face" || path == "style/font_point" ||
+          path == "style/comment_font_face" ||
+          path == "style/comment_font_point" ||
+          path == "style/label_font_face" || path == "style/label_font_point" ||
+          path.substr(0, 13) == "style/layout/") {
+        skin_key = skin_prefix_ + std::string(path.substr(6));
+        if (rime_api->config_get_cstring(config, skin_key.c_str()))
+          key = skin_key.c_str();
+      }
+    }
     if constexpr (std::is_same<T, int>::value) {
       if (!rime_api->config_get_int(config, key, &value) && fb_key != 0)
         rime_api->config_get_int(config, fb_key, &value);

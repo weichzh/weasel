@@ -117,18 +117,13 @@ void RimeWithWeaselHandler::Initialize() {
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
     if (m_ui) {
-      _UpdateUIStyle(&config, m_ui, true);
       _UpdateShowNotifications(&config, true);
       m_current_dark_mode = IsUserDarkMode();
-      if (m_current_dark_mode) {
-        const int BUF_SIZE = 255;
-        char buffer[BUF_SIZE + 1] = {0};
-        if (rime_api->config_get_string(&config, "style/color_scheme_dark",
-                                        buffer, BUF_SIZE)) {
-          std::string color_name(buffer);
-          _UpdateUIStyleColor(&config, m_ui->style(), color_name);
-        }
-      }
+      char scheme[256]{};
+      if (m_current_dark_mode)
+        rime_api->config_get_string(&config, "style/color_scheme_dark", scheme,
+                                    sizeof(scheme));
+      LoadWeaselUIStyle(&config, m_ui->style(), true, scheme);
       m_base_style = m_ui->style();
       // Warm up UI resources with finalized style to avoid first-show latency.
       m_ui->Refresh();
@@ -231,17 +226,12 @@ void RimeWithWeaselHandler::UpdateColorTheme(BOOL darkMode) {
   RimeConfig config = {NULL};
   if (rime_api->config_open("weasel", &config)) {
     if (m_ui) {
-      _UpdateUIStyle(&config, m_ui, true);
       m_current_dark_mode = darkMode;
-      if (darkMode) {
-        const int BUF_SIZE = 255;
-        char buffer[BUF_SIZE + 1] = {0};
-        if (rime_api->config_get_string(&config, "style/color_scheme_dark",
-                                        buffer, BUF_SIZE)) {
-          std::string color_name(buffer);
-          _UpdateUIStyleColor(&config, m_ui->style(), color_name);
-        }
-      }
+      char scheme[256]{};
+      if (m_current_dark_mode)
+        rime_api->config_get_string(&config, "style/color_scheme_dark", scheme,
+                                    sizeof(scheme));
+      LoadWeaselUIStyle(&config, m_ui->style(), true, scheme);
       m_base_style = m_ui->style();
     }
     rime_api->config_close(&config);

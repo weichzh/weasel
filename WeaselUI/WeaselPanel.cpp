@@ -438,11 +438,14 @@ void WeaselPanel::Refresh() {
   m_layout->DoLayout();
   if (!_ResizeWindow())
     return;
-  if (m_preview_mode) {
-    if (!m_preview_positioned && !m_preview_detached)
-      RepositionPreview();
-  } else {
-    _Reposition();
+  // The embedded host owns the child position, including scrolling.
+  if (!m_embedded) {
+    if (m_preview_mode) {
+      if (!m_preview_positioned && !m_preview_detached)
+        RepositionPreview();
+    } else {
+      _Reposition();
+    }
   }
   RedrawWindow();
 }
@@ -464,7 +467,8 @@ void WeaselPanel::RepositionPreview() {
   m_preview_positioned = true;
 }
 
-BOOL WeaselPanel::Create(HWND parent, bool preview_mode, bool owned_popup) {
+BOOL WeaselPanel::Create(HWND parent, bool preview_mode, bool owned_popup,
+                         bool embedded) {
   if (IsLoaderLockHeld())
     return FALSE;
   D2D::ReleaseDeferred();
@@ -472,6 +476,7 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode, bool owned_popup) {
     return !!m_hWnd;
   m_parent = parent;
   m_ownedPopup = owned_popup;
+  m_embedded = embedded;
   m_style = m_sourceStyle;
   m_preview_mode = preview_mode;
   m_preview_positioned = false;
@@ -501,9 +506,12 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode, bool owned_popup) {
   if (owned_popup)
     GetWindowRect(parent, &ownerRect);
   m_hWnd = CreateWindowEx(ex_style, L"WeaselPanel", L"WeaselPanel",
-                          WS_POPUP | WS_CLIPSIBLINGS,
-                          owned_popup ? ownerRect.left : CW_USEDEFAULT,
-                          owned_popup ? ownerRect.top : CW_USEDEFAULT, 10, 10,
+                          (embedded ? WS_CHILD : WS_POPUP) | WS_CLIPSIBLINGS,
+                          embedded ? 0 : (owned_popup ? ownerRect.left
+                                                       : CW_USEDEFAULT),
+                          embedded ? 0 : (owned_popup ? ownerRect.top
+                                                       : CW_USEDEFAULT),
+                          10, 10,
                           parent, nullptr, hInstance, this);
   if (m_hWnd) {
     if (!m_pD2D) {
@@ -1252,6 +1260,8 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
 }
 
 LRESULT WeaselPanel::OnLeftClickDown(UINT uMsg, WPARAM wParam, LPARAM lParam) {
+  if (m_embedded)
+    return 0;
   if (m_preview_mode) {
     GetCursorPos(&m_drag_start);
     GetWindowRect(m_hWnd, &m_drag_window);

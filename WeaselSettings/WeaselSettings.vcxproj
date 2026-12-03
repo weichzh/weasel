@@ -45,6 +45,11 @@
   <ItemGroup>
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="Trial.cpp" />
+    <ClCompile Include="CandidatePreview.cpp" />
+    <ClCompile Include="RimeOptions.cpp" />
+    <ClCompile Include="RimePages.cpp" />
+    <ClCompile Include="Skins.cpp" />
+    <ClCompile Include="SkinEditor.cpp" />
     <ClCompile Include="Settings.cpp" />
     <ClCompile Include="Yaml.cpp" />
     <ClCompile Include="vendor\libyaml\src\api.c">

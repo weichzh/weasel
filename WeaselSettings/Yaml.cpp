@@ -265,6 +265,106 @@ void Yaml::Remove(const Node& list, size_t index) {
     Edit(begin, end, "");
 }
 
+void Yaml::ReplaceSequence(const Node& node, const std::string& value) {
+  if (node.type == YAML_SCALAR_EVENT) {
+    Replace(node, value);
+    return;
+  }
+  if (node.type != YAML_SEQUENCE_START_EVENT || node.decorated)
+    throw std::runtime_error("设置项不是可替换的列表。");
+  if (node.flow) {
+    Edit(node.first, node.last, value);
+  } else {
+    const auto* tail = &node;
+    while (!tail->flow && !tail->children.empty())
+      tail = &tail->children.back();
+    // Keep the line break and indentation before the next mapping key.
+    Edit(node.first, tail->last,
+         value + (tail->last && text_[tail->last - 1] == '\n' ? "\n" : ""));
+  }
+}
+
+void Yaml::RemovePatch(const std::string& key) {
+  auto map = root_.Key("patch");
+  std::string_view remaining = key;
+  const Node* pruneMap = nullptr;
+  const Node* pruneValue = nullptr;
+  const Node* value = nullptr;
+  while (map) {
+    if ((value = map->Key(remaining))) {
+      if (map->children.size() == 2 && pruneMap) {
+        if (map->decorated || value->decorated ||
+            value->type == YAML_ALIAS_EVENT)
+          throw std::runtime_error("不能删除带有锚点、标签或别名的覆盖。");
+        map = pruneMap;
+        value = pruneValue;
+      }
+      break;
+    }
+    const auto slash = remaining.find('/');
+    if (slash == remaining.npos)
+      return;
+    const auto* nested = map->Key(remaining.substr(0, slash));
+    if (!pruneMap || map->children.size() != 2) {
+      pruneMap = map;
+      pruneValue = nested;
+    }
+    if (nested && nested->decorated)
+      throw std::runtime_error("不能编辑带有锚点或标签的覆盖映射。");
+    map = nested;
+    remaining.remove_prefix(slash + 1);
+  }
+  if (!value)
+    return;
+  if (map->decorated || value->decorated || value->type == YAML_ALIAS_EVENT)
+    throw std::runtime_error("不能删除带有锚点、标签或别名的覆盖。");
+  size_t i = 1;
+  while (&map->children[i] != value)
+    i += 2;
+  const auto& name = map->children[i - 1];
+  if (map->flow) {
+    const auto separator = [&](size_t begin, size_t end) {
+      for (auto pos = begin; pos < end; ++pos) {
+        if (text_[pos] == ',')
+          return pos;
+        if (text_[pos] == '#') {
+          pos = text_.find('\n', pos);
+          if (pos >= end)
+            break;
+        }
+      }
+      return std::string::npos;
+    };
+    if (i + 1 < map->children.size() || i == 1) {
+      const auto end = i + 1 < map->children.size() ? map->children[i + 1].first
+                                                    : map->last - 1;
+      const auto comma = separator(value->last, end);
+      Edit(name.first, comma == text_.npos ? value->last : comma + 1,
+           comma == text_.npos
+               ? ""
+               : text_.substr(value->last, comma - value->last));
+    } else {
+      const auto comma = separator(map->children[i - 2].last, name.first);
+      if (comma == text_.npos)
+        throw std::runtime_error("无法定位覆盖项分隔符。");
+      Edit(comma, value->last, text_.substr(comma + 1, name.first - comma - 1));
+    }
+  } else {
+    const auto* tail = value;
+    while (!tail->flow && !tail->children.empty())
+      tail = &tail->children.back();
+    const auto end = tail->last && text_[tail->last - 1] == '\n'
+                         ? tail->last
+                         : text_.find('\n', tail->last);
+    const auto stop = end == text_.npos ? text_.size() : end;
+    const bool consumedNewline = stop && text_[stop - 1] == '\n';
+    Edit(map->children.size() == 2 ? name.first : name.first - name.column,
+         stop,
+         (map->children.size() == 2 ? std::string("{}") : "") +
+             (consumedNewline ? "\n" : ""));
+  }
+}
+
 void Yaml::SetPatch(const std::string& key, const std::string& value) {
   if (root_.type == YAML_NO_EVENT) {
     Edit(text_.size(), text_.size(),

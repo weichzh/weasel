@@ -30,6 +30,8 @@ class UI {
   bool Create(HWND parent, bool preview_mode = false);
   // Keep a non-activating candidate popup above its owner, not all apps.
   bool CreateOwned(HWND owner);
+  // A non-interactive candidate window clipped by its parent client area.
+  bool CreateEmbedded(HWND parent);
   // 销毁界面
   void Destroy(bool full = false);
   // 界面显隐
@@ -59,7 +61,8 @@ class UI {
   HWND hwnd();
 
  private:
-  bool CreatePanel(HWND parent, bool preview_mode, bool owned_popup);
+  bool CreatePanel(HWND parent, bool preview_mode, bool owned_popup,
+                   bool embedded = false);
   the<UIImpl> pimpl_;
   RECT input_position_{};
   HWND input_view_{};

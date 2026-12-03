@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
+#include <thread>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -378,6 +380,15 @@ class PendingChanges {
 };
 
 void WriteAtomic(const fs::path& path, const std::string& text) {
+  // librime stores input mtimes in whole seconds. A second edit within the
+  // same tick would otherwise leave a valid-looking but stale build cache.
+  using namespace std::chrono;
+  if (fs::is_regular_file(path)) {
+    const auto now = fs::file_time_type::clock::now();
+    const auto tick = floor<seconds>(fs::last_write_time(path));
+    if (tick == floor<seconds>(now))
+      std::this_thread::sleep_for(tick + seconds(1) - now);
+  }
   wchar_t temporary[MAX_PATH];
   if (!GetTempFileNameW(path.parent_path().c_str(), L"wst", 0, temporary))
     throw std::runtime_error("不能在设置目录创建临时文件：" +
@@ -430,7 +441,7 @@ std::wstring DeployError(DWORD code) {
     case 2:
       return L"部署器拒绝了工作区参数，请检查共享与用户目录。";
     case 3:
-      return L"输入方案编译失败。请检查部署日志和现有万象配置，再应用。";
+      return L"输入方案编译失败。请检查部署日志和方案配置，再应用。";
     case 4:
       return L"外观配置编译失败。请检查部署日志和 weasel.custom.yaml，再应用。";
     case 5:
@@ -455,12 +466,20 @@ std::wstring SaveAndDeploy(const Workspace& w,
     }
     const auto code = Deploy(w);
     if (code == 0) {
-      verify();
-      return {};
+      try {
+        verify();
+        return {};
+      } catch (const std::exception& error) {
+        failure = ErrorText(error) +
+                  L"\n将还原本次源配置。部署器已经运行，当前编译缓存未回退，请"
+                  L"修正后重试。";
+      }
+    } else {
+      failure = DeployError(code);
+      if (code >= 3 && code <= 5)
+        failure +=
+            L"\n源设置将还原；编译缓存可能已部分更新，请修复原因后重试。";
     }
-    failure = DeployError(code);
-    if (code >= 3 && code <= 5)
-      failure += L"\n源设置将还原；编译缓存可能已部分更新，请修复原因后重试。";
   } catch (const std::exception& error) {
     failure = ErrorText(error);
   }
@@ -542,10 +561,9 @@ fs::path LiveUserDirectory() {
 }
 
 void CheckWorkspace(const Workspace& w) {
-  if (!fs::is_regular_file(w.shared / "wanxiang.schema.yaml") ||
-      !fs::is_regular_file(w.shared / "default.yaml") ||
+  if (!fs::is_regular_file(w.shared / "default.yaml") ||
       !fs::is_regular_file(w.shared / "weasel.yaml"))
-    throw std::runtime_error("共享目录缺少万象方案或小狼毫配置：" +
+    throw std::runtime_error("共享目录缺少 Rime 或小狼毫配置：" +
                              Utf8(w.shared.wstring()));
   const auto user = fs::weakly_canonical(w.user);
   const auto shared = fs::canonical(w.shared);
@@ -567,20 +585,24 @@ Migration InspectMigration(const Workspace& w) {
 Profile Load(const Workspace& w) {
   Profile profile;
   auto& draft = profile.draft;
-  Yaml main(Text(w.user / kMain));
-  auto rules = LayoutRules(main, "base");
-  if (!rules.empty())
-    draft.layout = LayoutOf(rules.front()->value.substr(
-        std::string("wanxiang_algebra:/base/").size()));
-  Yaml schema(Require(w.shared / "wanxiang.schema.yaml"));
-  draft.context = Context(main, schema).enabled;
-  Yaml custom(Text(w.user / "default.custom.yaml"));
-  Yaml built(Text(w.user / "build" / "default.yaml"));
-  Yaml defaults(Require(w.shared / "default.yaml"));
-  profile.enabled =
-      Enabled(custom, built, defaults) &&
-      HasSchema(SchemaList(built), "wanxiang") &&
-      fs::is_regular_file(w.user / "build" / "wanxiang.schema.yaml");
+  profile.hasWanxiang = fs::is_regular_file(w.shared / "wanxiang.schema.yaml");
+  if (profile.hasWanxiang) {
+    Yaml main(Text(w.user / kMain));
+    auto rules = LayoutRules(main, "base");
+    if (!rules.empty())
+      draft.layout = LayoutOf(rules.front()->value.substr(
+          std::string("wanxiang_algebra:/base/").size()));
+    Yaml schema(Require(w.shared / "wanxiang.schema.yaml"));
+    draft.context = Context(main, schema).enabled;
+    Yaml custom(Text(w.user / "default.custom.yaml"));
+    Yaml built(Text(w.user / "build" / "default.yaml"));
+    Yaml defaults(Require(w.shared / "default.yaml"));
+    profile.enabled =
+        Enabled(custom, built, defaults) &&
+        HasSchema(SchemaList(built), "wanxiang") &&
+        fs::is_regular_file(w.user / "build" / "wanxiang.schema.yaml");
+    draft.words = Words(w);
+  }
   Yaml style(Text(w.user / "weasel.custom.yaml"));
   Yaml builtStyle(Text(w.user / "build" / "weasel.yaml"));
   Yaml personal(Text(w.shared / "personal-style.yaml"));
@@ -595,18 +617,29 @@ Profile Load(const Workspace& w) {
         return Scalar(node);
     return Scalar(frontend.Root().Path(key));
   };
-  auto light = get("style/color_scheme");
-  auto dark = get("style/color_scheme_dark");
-  if (light == "paper" && dark == "ink")
-    draft.appearance.theme = Theme::System;
-  else if (light == "paper" && dark == "paper")
-    draft.appearance.theme = Theme::Paper;
-  else if (light == "ink" && dark == "ink")
-    draft.appearance.theme = Theme::Ink;
-  draft.appearance.points = Number(get("style/font_point"), 14);
-  draft.appearance.horizontal = get("style/horizontal") == "true";
-  draft.appearance.spacing = Number(get("style/layout/candidate_spacing"), 14);
-  draft.words = Words(w);
+  auto& appearance = draft.appearance;
+  appearance.light = get("style/color_scheme");
+  appearance.dark = get("style/color_scheme_dark");
+  appearance.library = LoadSkins(w, profile.styleDefaults);
+  appearance.points = Number(get("style/font_point"), 14);
+  appearance.spacing = Number(get("style/layout/candidate_spacing"), 14);
+  appearance.arrangement = get("style/layout/type");
+  const bool verticalText = get("style/vertical_text") == "true" ||
+                            get("style/text_orientation") == "vertical";
+  const bool fullscreen = get("style/fullscreen") == "true";
+  if (appearance.arrangement.empty()) {
+    appearance.arrangement = verticalText ? "vertical_text"
+                             : get("style/horizontal") == "true" ? "horizontal"
+                                                                 : "vertical";
+    if (fullscreen)
+      appearance.arrangement += "+fullscreen";
+  } else if (fullscreen && verticalText) {
+    appearance.arrangement = "vertical_text+fullscreen";
+  }
+  appearance.inlinePreedit = get("style/inline_preedit") == "true";
+  appearance.pagingOnScroll = get("style/paging_on_scroll") == "true";
+  appearance.autoReverse = get("style/vertical_auto_reverse") == "true";
+  LoadRimeOptions(w, draft.rime, profile.catalog);
   return profile;
 }
 
@@ -802,17 +835,26 @@ void MergeWord(std::vector<Word>& words, Word word) {
 StylePatch AppearancePatch(const Appearance& draft,
                            const Appearance& original) {
   StylePatch result;
-  if (draft.theme && draft.theme != original.theme) {
-    result.emplace_back("style/color_scheme",
-                        draft.theme == Theme::Ink ? "ink" : "paper");
-    result.emplace_back("style/color_scheme_dark",
-                        draft.theme == Theme::Paper ? "paper" : "ink");
+  AppendSkinPatch(original.library, draft.library, result);
+  if (draft.light != original.light)
+    result.emplace_back("style/color_scheme", draft.light);
+  if (draft.dark != original.dark)
+    result.emplace_back("style/color_scheme_dark", draft.dark);
+  if (draft.arrangement != original.arrangement) {
+    result.emplace_back("style/layout/type", draft.arrangement);
+    if (original.arrangement == "vertical_text+fullscreen" &&
+        draft.arrangement != original.arrangement)
+      result.emplace_back("style/fullscreen", "false");
   }
+  const auto flag = [&](const char* key, bool oldValue, bool newValue) {
+    if (newValue != oldValue)
+      result.emplace_back(key, newValue ? "true" : "false");
+  };
+  flag("style/inline_preedit", original.inlinePreedit, draft.inlinePreedit);
+  flag("style/paging_on_scroll", original.pagingOnScroll, draft.pagingOnScroll);
+  flag("style/vertical_auto_reverse", original.autoReverse, draft.autoReverse);
   if (draft.points != original.points)
     result.emplace_back("style/font_point", std::to_string(draft.points));
-  if (draft.horizontal != original.horizontal)
-    result.emplace_back("style/horizontal",
-                        draft.horizontal ? "true" : "false");
   if (draft.spacing != original.spacing)
     result.emplace_back("style/layout/candidate_spacing",
                         std::to_string(draft.spacing));
@@ -843,164 +885,180 @@ std::wstring Apply(const Workspace& w,
     if (draft.words != original.draft.words && Words(w) != original.draft.words)
       return L"个人词表已在另一处修改。请重新打开设置中心后再合并。";
     PendingChanges pending;
-    Yaml main(pending.Text(w.user / kMain));
-    Yaml phrase(pending.Text(w.user / "wanxiang_phrase.custom.yaml"));
-    Yaml schema(Require(w.shared / "wanxiang.schema.yaml"));
-    Yaml phraseSchema(Require(w.shared / "wanxiang_phrase.schema.yaml"));
+    const bool configureWanxiang = confirmed.has_value() ||
+                                   draft.layout != original.draft.layout ||
+                                   draft.context != original.draft.context ||
+                                   draft.words != original.draft.words;
+    Migration migration;
+    Yaml selection(pending.Text(w.user / "default.custom.yaml"));
+    if (configureWanxiang) {
+      Yaml main(pending.Text(w.user / kMain));
+      Yaml phrase(pending.Text(w.user / "wanxiang_phrase.custom.yaml"));
+      Yaml schema(Require(w.shared / "wanxiang.schema.yaml"));
+      Yaml phraseSchema(Require(w.shared / "wanxiang_phrase.schema.yaml"));
 
-    if (draft.layout < 0 || draft.layout >= std::size(kLayouts))
-      return L"请先选择实际使用的输入键位。";
-    if (draft.layout != original.draft.layout || !original.enabled) {
-      const auto layout = Utf8(kLayouts[draft.layout]);
-      Yaml algebra(Require(w.shared / "wanxiang_algebra.yaml"));
-      for (size_t i = 0; i < kSchemaFiles.size(); ++i) {
-        const auto* name = kSchemaFiles[i];
-        auto source = pending.Source(w.user / name);
-        if (!source)
-          source = Read(w.user / "custom" / name);
-        Yaml doc(source ? std::move(*source)
-                        : Require(w.shared / "custom" / name));
-        const char* section = i == 0   ? "base"
-                              : i == 1 ? "mixed"
-                              : i == 2 ? "reverse"
-                                       : nullptr;
-        if (section) {
-          const auto* group = algebra.Root().Key(section);
-          if (!group || (i == 0 && !group->Key(layout)))
-            throw std::runtime_error("共享资源不包含所选键位。");
-          // The upstream mixed-code table doesn't define every Base layout.
-          // Keep its mixed-code behavior with its native full-pinyin branch.
-          const auto rule = std::string("wanxiang_algebra:/") + section + "/" +
-                            (group->Key(layout) ? layout : "全拼");
-          const auto rules = LayoutRules(doc, section);
-          if (rules.empty() && i == 0) {
-            if (auto existing = Patch(doc, "speller/algebra")) {
-              const auto* list = existing->Key("__patch");
-              if (!list)
-                throw std::runtime_error(
-                    "主方案已有非万象模板的拼写规则，未覆盖原规则。");
-              doc.Prepend(*list, Quote(rule));
+      if (draft.layout < 0 || draft.layout >= std::size(kLayouts))
+        return L"请先选择实际使用的输入键位。";
+      if (draft.layout != original.draft.layout || !original.enabled) {
+        const auto layout = Utf8(kLayouts[draft.layout]);
+        Yaml algebra(Require(w.shared / "wanxiang_algebra.yaml"));
+        for (size_t i = 0; i < kSchemaFiles.size(); ++i) {
+          const auto* name = kSchemaFiles[i];
+          auto source = pending.Source(w.user / name);
+          if (!source)
+            source = Read(w.user / "custom" / name);
+          Yaml doc(source ? std::move(*source)
+                          : Require(w.shared / "custom" / name));
+          const char* section = i == 0   ? "base"
+                                : i == 1 ? "mixed"
+                                : i == 2 ? "reverse"
+                                         : nullptr;
+          if (section) {
+            const auto* group = algebra.Root().Key(section);
+            if (!group || (i == 0 && !group->Key(layout)))
+              throw std::runtime_error("共享资源不包含所选键位。");
+            // The upstream mixed-code table doesn't define every Base layout.
+            // Keep its mixed-code behavior with its native full-pinyin branch.
+            const auto rule = std::string("wanxiang_algebra:/") + section +
+                              "/" + (group->Key(layout) ? layout : "全拼");
+            const auto rules = LayoutRules(doc, section);
+            if (rules.empty() && i == 0) {
+              if (auto existing = Patch(doc, "speller/algebra")) {
+                const auto* list = existing->Key("__patch");
+                if (!list)
+                  throw std::runtime_error(
+                      "主方案已有非万象模板的拼写规则，未覆盖原规则。");
+                doc.Prepend(*list, Quote(rule));
+              } else {
+                doc.SetPatch("speller/algebra",
+                             "{__patch: [" + Quote(rule) +
+                                 ", 'wanxiang_algebra:/26jian']}");
+              }
             } else {
-              doc.SetPatch("speller/algebra",
-                           "{__patch: [" + Quote(rule) +
-                               ", 'wanxiang_algebra:/26jian']}");
-            }
-          } else {
-            for (size_t remaining = rules.size(); remaining > 0; --remaining) {
-              const auto updated = LayoutRules(doc, section);
-              if (updated[remaining - 1]->value != rule)
-                doc.Replace(*updated[remaining - 1], Quote(rule));
+              for (size_t remaining = rules.size(); remaining > 0;
+                   --remaining) {
+                const auto updated = LayoutRules(doc, section);
+                if (updated[remaining - 1]->value != rule)
+                  doc.Replace(*updated[remaining - 1], Quote(rule));
+              }
             }
           }
+          if (i == 0)
+            main = std::move(doc);
+          else if (i == 4)
+            phrase = std::move(doc);
+          else
+            pending.Stage(w.user / name, doc.Text());
         }
-        if (i == 0)
-          main = std::move(doc);
-        else if (i == 4)
-          phrase = std::move(doc);
-        else
-          pending.Stage(w.user / name, doc.Text());
       }
-    }
-    Yaml selection(pending.Text(w.user / "default.custom.yaml"));
-    Yaml built(Text(w.user / "build" / "default.yaml"));
-    Yaml defaults(Require(w.shared / "default.yaml"));
-    const auto previous = OriginalIds(selection, built, defaults);
-    const auto migration = PlanMigration(w, previous);
-    if (!migration.missing.empty()) {
-      if (!confirmed || *confirmed != migration)
-        return L"旧方案清单已变化或尚未确认。请在应用前查看并确认迁移。";
-      const auto selectionPath = w.user / "default.custom.yaml";
-      for (unsigned i = 1;; ++i) {
-        const auto suffix = ".weasel-settings-" + std::to_string(i) + ".bak";
-        const auto listBackup = w.user / ("schema-list" + suffix + ".yaml");
-        const auto fileBackup = w.user / ("default.custom.yaml" + suffix);
-        if (pending.Source(listBackup) || pending.Source(fileBackup))
+      Yaml built(Text(w.user / "build" / "default.yaml"));
+      Yaml defaults(Require(w.shared / "default.yaml"));
+      const auto previous = OriginalIds(selection, built, defaults);
+      migration = PlanMigration(w, previous);
+      if (!migration.missing.empty()) {
+        if (!confirmed || *confirmed != migration)
+          return L"旧方案清单已变化或尚未确认。请在应用前查看并确认迁移。";
+        const auto selectionPath = w.user / "default.custom.yaml";
+        for (unsigned i = 1;; ++i) {
+          const auto suffix = ".weasel-settings-" + std::to_string(i) + ".bak";
+          const auto listBackup = w.user / ("schema-list" + suffix + ".yaml");
+          const auto fileBackup = w.user / ("default.custom.yaml" + suffix);
+          if (pending.Source(listBackup) || pending.Source(fileBackup))
+            continue;
+          pending.Stage(listBackup,
+                        "schema_list: " + FlowSchemaList(previous) + "\n");
+          if (const auto& source = pending.Source(selectionPath))
+            pending.Stage(fileBackup, *source);
+          break;
+        }
+      }
+      if (original.draft.rime.enabledSchemas == draft.rime.enabledSchemas)
+        Enable(selection, defaults, migration);
+      else if (!HasId(draft.rime.enabledSchemas, "wanxiang"))
+        return L"正在修改万象配置。请在方案列表中启用万象，或撤销万象更改。";
+
+      if (draft.context != original.draft.context ||
+          original.draft.layout < 0 || !original.enabled)
+        SetContext(main, schema, draft.context);
+
+      for (bool fixed : {true, false}) {
+        auto select = [fixed](const std::vector<Word>& words) {
+          std::vector<Word> selected;
+          for (const auto& word : words)
+            if (word.fixed == fixed)
+              selected.push_back(word);
+          return selected;
+        };
+        if (select(draft.words) == select(original.draft.words))
           continue;
-        pending.Stage(listBackup,
-                      "schema_list: " + FlowSchemaList(previous) + "\n");
-        if (const auto& source = pending.Source(selectionPath))
-          pending.Stage(fileBackup, *source);
-        break;
+        auto path =
+            w.user / (std::string(fixed ? kFixed : kNames) + ".dict.yaml");
+        if (fixed) {
+          std::set<std::string> imports{"custom_phrase"};
+          if (const auto& saved = pending.Source(path)) {
+            const auto end = saved->find("\n...\n");
+            if (end == saved->npos)
+              throw std::runtime_error("个人固定短语词库头损坏。");
+            Yaml header(saved->substr(0, end));
+            if (const auto tables = header.Root().Key("import_tables"))
+              for (const auto& entry : tables->children)
+                imports.insert(entry.value);
+          }
+          imports.insert(CurrentDictionary(main, "custom_phrase/dictionary",
+                                           schema, "custom_phrase/dictionary"));
+          imports.insert(CurrentDictionary(phrase, "translator/dictionary",
+                                           phraseSchema,
+                                           "translator/dictionary"));
+          imports.erase(kFixed);
+          main.SetPatch("custom_phrase/dictionary", kFixed);
+          phrase.SetPatch("translator/dictionary", kFixed);
+          pending.Stage(path, Dictionary(draft, true, imports));
+        } else {
+          AddPack(main);
+          pending.Stage(path, Dictionary(draft, false));
+        }
       }
+
+      if (!main.Text().empty())
+        pending.Stage(w.user / kMain, main.Text());
+      if (!phrase.Text().empty())
+        pending.Stage(w.user / "wanxiang_phrase.custom.yaml", phrase.Text());
     }
-    Enable(selection, defaults, migration);
+    StageRimeOptions(w, original.draft.rime, draft.rime, selection);
     if (!selection.Text().empty())
       pending.Stage(w.user / "default.custom.yaml", selection.Text());
-
-    if (draft.context != original.draft.context || original.draft.layout < 0 ||
-        !original.enabled)
-      SetContext(main, schema, draft.context);
-
-    for (bool fixed : {true, false}) {
-      auto select = [fixed](const std::vector<Word>& words) {
-        std::vector<Word> selected;
-        for (const auto& word : words)
-          if (word.fixed == fixed)
-            selected.push_back(word);
-        return selected;
-      };
-      if (select(draft.words) == select(original.draft.words))
-        continue;
-      auto path =
-          w.user / (std::string(fixed ? kFixed : kNames) + ".dict.yaml");
-      if (fixed) {
-        std::set<std::string> imports{"custom_phrase"};
-        if (const auto& saved = pending.Source(path)) {
-          const auto end = saved->find("\n...\n");
-          if (end == saved->npos)
-            throw std::runtime_error("个人固定短语词库头损坏。");
-          Yaml header(saved->substr(0, end));
-          if (const auto tables = header.Root().Key("import_tables"))
-            for (const auto& entry : tables->children)
-              imports.insert(entry.value);
-        }
-        imports.insert(CurrentDictionary(main, "custom_phrase/dictionary",
-                                         schema, "custom_phrase/dictionary"));
-        imports.insert(CurrentDictionary(phrase, "translator/dictionary",
-                                         phraseSchema,
-                                         "translator/dictionary"));
-        imports.erase(kFixed);
-        main.SetPatch("custom_phrase/dictionary", kFixed);
-        phrase.SetPatch("translator/dictionary", kFixed);
-        pending.Stage(path, Dictionary(draft, true, imports));
-      } else {
-        AddPack(main);
-        pending.Stage(path, Dictionary(draft, false));
-      }
-    }
-
-    if (!main.Text().empty())
-      pending.Stage(w.user / kMain, main.Text());
-    if (!phrase.Text().empty())
-      pending.Stage(w.user / "wanxiang_phrase.custom.yaml", phrase.Text());
-
     const auto stylePatch =
         AppearancePatch(draft.appearance, original.draft.appearance);
     if (!stylePatch.empty()) {
       Yaml style(pending.Text(w.user / "weasel.custom.yaml"));
       for (const auto& [key, value] : stylePatch)
-        style.SetPatch(key, value);
+        style.SetPatch(key, Quote(value));
       pending.Stage(w.user / "weasel.custom.yaml", style.Text());
     }
     return SaveAndDeploy(w, pending.changes, [&] {
+      VerifyRimeOptions(w, original.draft.rime, draft.rime);
       const auto compiled = w.user / "build";
-      Yaml defaultConfig(Require(compiled / "default.yaml"));
-      SchemaIds deployedIds;
-      AppendIds(deployedIds, SchemaList(defaultConfig));
-      if (!HasId(deployedIds, "wanxiang") ||
-          (!migration.missing.empty() && deployedIds != migration.kept))
-        throw std::runtime_error(
-            "部署产物中的方案清单与迁移不一致。请检查是否还有其他方案列表规则"
-            "。");
-      if (draft.context != original.draft.context ||
-          original.draft.layout < 0 || !original.enabled) {
-        Yaml compiledSchema(Require(compiled / "wanxiang.schema.yaml"));
-        const auto* switches = compiledSchema.Root().Key("switches");
-        const auto index = ContextIndex(switches);
-        if (!index || Scalar(switches->children[*index].Key("reset")) !=
-                          (draft.context ? "1" : "0"))
+      if (configureWanxiang) {
+        Yaml defaultConfig(Require(compiled / "default.yaml"));
+        SchemaIds deployedIds;
+        AppendIds(deployedIds, SchemaList(defaultConfig));
+        if (!HasId(deployedIds, "wanxiang") ||
+            (!migration.missing.empty() &&
+             original.draft.rime.enabledSchemas == draft.rime.enabledSchemas &&
+             deployedIds != migration.kept))
           throw std::runtime_error(
-              "部署产物未采用上下文设置。请检查万象的 switches 自定义规则。");
+              "部署产物中的方案清单与迁移不一致。请检查是否还有其他方案列表规则"
+              "。");
+        if (draft.context != original.draft.context ||
+            original.draft.layout < 0 || !original.enabled) {
+          Yaml compiledSchema(Require(compiled / "wanxiang.schema.yaml"));
+          const auto* switches = compiledSchema.Root().Key("switches");
+          const auto index = ContextIndex(switches);
+          if (!index || Scalar(switches->children[*index].Key("reset")) !=
+                            (draft.context ? "1" : "0"))
+            throw std::runtime_error(
+                "部署产物未采用上下文设置。请检查万象的 switches 自定义规则。");
+        }
       }
       if (!stylePatch.empty()) {
         Yaml compiledStyle(Require(compiled / "weasel.yaml"));

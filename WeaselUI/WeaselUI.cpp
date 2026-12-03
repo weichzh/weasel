@@ -106,11 +106,16 @@ bool UI::CreateOwned(HWND owner) {
   return CreatePanel(owner, false, true);
 }
 
-bool UI::CreatePanel(HWND parent, bool preview_mode, bool owned_popup) {
+bool UI::CreateEmbedded(HWND parent) {
+  return CreatePanel(parent, true, false, true);
+}
+
+bool UI::CreatePanel(HWND parent, bool preview_mode, bool owned_popup,
+                     bool embedded) {
   if (!pimpl_)
     pimpl_ = std::make_unique<UIImpl>(*this);
   pimpl_->panel.SetPreviewMode(preview_mode);
-  if (!pimpl_->panel.Create(parent, preview_mode, owned_popup))
+  if (!pimpl_->panel.Create(parent, preview_mode, owned_popup, embedded))
     return false;
   if (has_input_position_)
     pimpl_->panel.MoveTo(input_position_, input_view_);

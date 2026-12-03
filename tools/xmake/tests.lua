@@ -7,6 +7,7 @@ if is_plat("windows") and (is_arch("x86") or is_arch("x64")) then
     add_defines("NOMINMAX", "YAML_DECLARE_STATIC")
     add_includedirs("$(projectdir)/WeaselSettings", "$(projectdir)/WeaselSettings/vendor/libyaml/include")
     add_files("$(projectdir)/test/WeaselSettingsProbe.cpp",
+              "$(projectdir)/WeaselSettings/RimeOptions.cpp", "$(projectdir)/WeaselSettings/Skins.cpp",
               "$(projectdir)/WeaselSettings/Settings.cpp", "$(projectdir)/WeaselSettings/Yaml.cpp")
     add_files("$(projectdir)/WeaselSettings/vendor/libyaml/src/api.c", {
       defines = {'YAML_VERSION_STRING="0.2.5"', "YAML_VERSION_MAJOR=0",

@@ -31,6 +31,8 @@ class Yaml {
   void Prepend(const Node& list, const std::string& value);
   void Remove(const Node& list, size_t index);
   void Append(const Node& list, const std::string& value);
+  void ReplaceSequence(const Node& node, const std::string& value);
+  void RemovePatch(const std::string& key);
   void SetPatch(const std::string& key, const std::string& value);
 
  private:
