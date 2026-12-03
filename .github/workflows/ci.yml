@@ -31,8 +31,14 @@ jobs:
       - uses: xmake-io/github-action-setup-xmake@v1
         with:
           xmake-version: '3.1.2'
-      - name: Build the offline installation kit
+      - name: Build current architecture
         run: xmake build
+      - name: Check the development build boundary
+        run: |
+          if (!(Test-Path build/windows/x64/release/WeaselServer.exe)) { throw "Missing x64 build" }
+          if ((Test-Path build/windows/x86) -or (Test-Path build/wanxiang) -or (Test-Path output/archives/*.exe)) { throw "Development build produced distribution outputs" }
+      - name: Build the offline installation kit
+        run: xmake dist
       - name: Verify release versions and isolated deployment
         run: |
           xmake verify --suite=versions

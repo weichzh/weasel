@@ -17,13 +17,12 @@ option_end()
 
 if not has_config("upstream") then
   set_default(false)
-  target("distribution")
+  target("native-deps")
     set_kind("phony")
-    set_default(true)
-    on_build(function()
-      os.execv(os.programfile(), {"dist"}, {
-        envs = {XMAKE_CONFIGDIR = path.absolute("build/config/distribution")}
-      })
+    set_policy("build.fence", true)
+    on_build(function(target)
+      import("personal_deps", {rootdir = path.join(os.projectdir(), "tools/xmake")})
+      personal_deps.prepare(target:arch())
     end)
   target_end()
 end
@@ -78,6 +77,7 @@ end
 
 if not has_config("upstream") then
   target("personal-programs")
+    set_default(true)
     set_kind("phony")
     add_deps("WeaselSettings", "WeaselTSF", "WeaselDeployer", "WeaselServer")
     if is_arch("x86") then

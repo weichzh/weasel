@@ -1,6 +1,7 @@
 target("WeaselTSF")
   set_kind("shared")
   if not has_config("upstream") then
+    add_deps("native-deps")
     add_rules("personal.release", "personal.deps")
   end
   add_files("./*.cpp", "WeaselTSF.def")

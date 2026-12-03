@@ -30,28 +30,24 @@
 
 ## 从源代码构建
 
-**构建小狼毫 · 万象安装包**，装好 Xmake、带 v143 C++ 工具集和 ATL 的 Visual Studio 或 Build Tools、Windows SDK、PowerShell 7 和 NSIS 3，在仓库根目录运行：
+建议把仓库放在较短的路径，例如 `E:\Code\weasel`，然后在仓库根目录运行。路径过深可能导致 Boost 在生成链接响应文件时失败。编译需要 Xmake、带 v143 C++ 工具集和 ATL 的 Visual Studio 或 Build Tools、Windows SDK，以及 PowerShell 7；制作安装包还需要 NSIS 3。
 
 ```powershell
-xmake build                # 编译 x86、x64，制作离线套件
-xmake dist --offline       # 只用本地依赖和万象资源缓存
-xmake dist --compile-only  # 只编译程序，不准备万象数据
-xmake dist --data-only     # 只打资源更新包，不编译程序
+xmake                      # 增量编译当前配置的架构，等同于 xmake build
+xmake build WeaselSettings  # 只编译设置中心及其构建依赖
+xmake verify               # 运行测试，默认是 x64 的 settings 套件
+xmake dist                 # 编译 x86、x64，制作离线安装套件
+xmake dist --offline       # 用本地依赖和万象资源缓存制作完整套件
+xmake dist --data-only     # 只制作资源更新包，不编译程序；可与 --offline 合用
 ```
 
-安装包、独立资源更新包和配套模型位于 `output/archives`。程序分别位于 `build/windows/x64/release` 和 `build/windows/x86/release`。构建使用预编译的 librime，不需要编译引擎。
+日常构建首次自动准备当前架构的 Boost 1.84.0 和预编译 librime SDK，不准备万象数据，也不制作安装包。用 `xmake f -a x86` 或 `xmake f -a x64` 切换架构。只编译设置中心不需要 Boost、librime DLL 或万象模型；改完后重复运行同一命令即可。[隔离预览与试打](WeaselSettings/README.md#构建与验收)另行启动。
 
-**日常改设置中心**，只需编译这个目标：
+旧脚本的 `xmake dist --compile-only` 保留兼容，不作为日常入口。
 
-```powershell
-xmake build WeaselSettings
-```
+Release 程序按架构输出到 `build/windows/x64/release` 或 `build/windows/x86/release`；完整打包的安装包、独立资源更新包和配套模型在 `output/archives`。要在断网电脑首次打完整包，把 `boost_1_84_0.7z`、`rime-1.18.0-Windows-msvc-x86.7z` 和 `rime-1.18.0-Windows-msvc-x64.7z` 放到 `deps/`，把万象 Base 压缩包 `rime-wanxiang-base.zip` 和模型放到 `build/wanxiang/cache/`，再运行 `xmake dist --offline`。
 
-在 x64 电脑上默认生成 `build/windows/x64/release/WeaselSettings.exe`。改一个按钮后再运行同一条命令即可。编译不需要准备 Boost、librime DLL 或万象模型，也不会安装或停止输入法。[隔离预览与试打](WeaselSettings/README.md#构建与验收)另行启动。
-
-第一次构建会下载 Boost 1.84.0 和两个架构的 librime SDK，并在本机编译 Boost。要在断网电脑冷启动，可把 `boost_1_84_0.7z`、`rime-1.18.0-Windows-msvc-x86.7z` 和 `rime-1.18.0-Windows-msvc-x64.7z` 放到 `deps/`，把万象 Base 压缩包 `rime-wanxiang-base.zip` 和模型放到 `build/wanxiang/cache/`，再运行 `xmake dist --offline`。
-
-构建完成后，用 `xmake verify --suite=versions` 核对两种架构和两个安装包的版本；用 `xmake verify --suite=settings` 在隔离目录验证设置应用和部署。
+准备好对应产物后，用 `xmake verify --suite=settings` 在隔离目录验证设置应用和部署（测试 x86 时加 `--arch=x86`）；完整打包后，用 `xmake verify --suite=versions` 核对两种架构和两个安装包的版本。
 
 想先试设置而不安装，可在完成构建后启动隔离工作区。「应用」只会部署到指定的测试目录；不要把它指向自己的 Rime 用户目录。
 
@@ -70,6 +66,6 @@ $data = & .\tools\wanxiang\Prepare.ps1 -Offline
 
 只改方案、词库或模型时，更新资源包，不改程序版本。「输入与键位」页显示当前资源包编号：本版为 `18.2.1`；同一万象 Base 下第一次更换词库或模型用 `18.2.1-r1`，依次递增。换到新 Base 时从新 Base 的版本号开始。构建时从 [PersonalRelease.props](PersonalRelease.props) 读取版本、上游小狼毫提交和 librime 版本；安装目录也有这份文件，可用来核对程序来源。
 
-**日常开发在自己的 fork。** 从 `master` 开短分支，实现一个功能，验证后合回。需要上游修复时先 `git fetch upstream`，单项修复用 `git cherry-pick -x <提交>` 保留出处；整批更新在集成分支测试后再合入。程序版本标签用 `personal-v0.1.0` 这样的名字，推到自己的 `origin`。
+**日常开发在自己的 fork。** 从 `master` 开短分支，实现一个功能，验证后合回。需要上游修复时先 `git fetch upstream`，单项修复用 `git cherry-pick -x <提交>` 保留出处；整批更新在集成分支测试后再合入。构建和打包只生成本地产物。发布时另行明确授权 Git 操作；程序版本标签用 `personal-v0.1.0` 这样的名字，发布目标为自己的 `origin`。
 
 提交格式是 `类型(范围): 中文说明`，例如 `fix(tsf): 修复应用接管候选窗后选词不上屏`。一个提交解决一件能独立验证和撤回的事，包含相关实现、测试和用法。改动影响旧配置时，在正文写清原因和迁移办法。跟踪源码、构建脚本和资源来源，不把安装包、模型二进制或个人词库提交到 Git。

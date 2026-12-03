@@ -14,6 +14,8 @@ $shared = & .\tools\wanxiang\Prepare.ps1 -Offline
 
 ## 离线交付
 
+在仓库根目录用 `xmake dist` 制作 x86、x64 安装套件，或用 `xmake dist --data-only` 只制作资源更新包，不编译程序。两种用法都可加 `--offline`，只使用本地缓存。成品在 `output/archives`；准备共享目录供隔离试打时，用上面的 `Prepare.ps1` 即可。
+
 同一目录交付程序安装包 `weasel-wanxiang-<程序版本>-installer.exe` 和 `wanxiang-lts-zh-hans.gram`。模型取自 `$shared\wanxiang-lts-zh-hans.gram`，不压入 EXE。安装器先核对长度（390,786,092 字节）和固定的 SHA-256，再复制到安装目录的 `data` 下；验证不通过就不开始升级。换皮肤、改键位和添加个人词条均不用重新下载模型。
 
 发布源：[万象 Base v18.2.1](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.2.1)。模型署名：[万象拼音语法模型](https://github.com/amzxyz/rime-wanxiang-data/releases/tag/LTS) — amzxyz（发布资产 ID `763629573`）。详见[维护者的再分发与署名答复](https://github.com/amzxyz/rime-wanxiang-data/issues/61#issuecomment-5674524850)和共享目录的 `wanxiang-attribution.txt`。OpenCC 直接使用 Base 自带的转换配置和字典。

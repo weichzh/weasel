@@ -104,8 +104,9 @@ local function build_boost(boost, arch)
     assert(boost_libdir(boost, arch), "Boost.Build did not stage the expected v143 libraries for " .. arch)
 end
 
-function prepare()
-    for _, arch in ipairs(architectures) do prepare_rime(arch) end
+function prepare(arch)
+    local requested = arch and {arch} or architectures
+    for _, arch in ipairs(requested) do prepare_rime(arch) end
     local boost = boost_root()
     if not os.isfile(path.join(boost, "boost/version.hpp")) then
         assert(not os.getenv("BOOST_ROOT"), "Boost 1.84.0 headers not found at BOOST_ROOT: " .. boost)
@@ -114,9 +115,10 @@ function prepare()
         os.vrunv("tar.exe", {"-xf", file, "-C", path.directory(boost)})
     end
     assert(boost_headers_ready(boost), "Expected Boost 1.84.0 at " .. boost)
-    for _, arch in ipairs(architectures) do
+    for _, arch in ipairs(requested) do
         if not boost_libdir(boost, arch) then build_boost(boost, arch) end
     end
+    if arch then return end
     print("Dependencies ready: Boost 1.84.0 (v143), librime %s (x86 and x64)", rime_version())
 end
 

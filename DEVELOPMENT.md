@@ -1,6 +1,6 @@
 # 小狼毫 · 万象开发流程
 
-改设置页上的一个按钮，从 `xmake build WeaselSettings` 开始；准备把输入法装到另一台电脑，再跑 `xmake build`。两条命令之间，最重要的一步是用隔离目录试用改动。这样可以验证真正的候选窗和部署器，又不必拿日常输入法、配置和词库做实验。
+改设置页上的一个按钮，从 `xmake build WeaselSettings` 开始；涉及部署或试打时，用 `xmake`（等同于 `xmake build`）增量编译当前架构，再用隔离目录试用改动。准备把输入法装到另一台电脑时，用 `xmake dist` 制作双架构安装套件。这样可以验证真正的候选窗和部署器，又不必拿日常输入法、配置和词库做实验。
 
 ## 开工前，先确定改哪一层
 
@@ -25,14 +25,14 @@ git switch -c feat/settings-preview
 
 ## 先跑最小目标，再走真实使用路径
 
-在仓库根目录打开普通 PowerShell。工具安装和离线缓存位置见[构建说明](PERSONAL.md#从源代码构建)。
+在仓库根目录打开普通 PowerShell。工具安装和离线缓存位置见[构建说明](PERSONAL.md#从源代码构建)。首次编译自动准备当前架构的编译依赖。
 
 | 改动 | 开发时运行 | 验收时观察 |
 | --- | --- | --- |
 | 设置页面或候选窗 | `xmake build WeaselSettings` | 用[隔离预览](WeaselSettings/README.md#构建与验收)看实际窗口；改一个按钮后，只应重编受影响的源文件并重新链接。 |
-| 设置保存、部署或试打 | `xmake dist --compile-only`，再运行 `xmake verify --suite=settings` | 在新的测试用户目录点「应用」，确认设置能部署，词条能打出来。要检查真实窗口的翻页、鼠选和试打，用 `xmake verify --suite=gui --trial`。 |
+| 设置保存、部署或试打 | `xmake build`，再运行 `xmake verify --suite=settings` | 在新的测试用户目录点「应用」，确认设置能部署，词条能打出来。要检查真实窗口的翻页、鼠选和试打，用 `xmake verify --suite=gui --trial`。 |
 | 万象方案、词库或模型 | `xmake dist --data-only`；准备好 SDK 后运行 `xmake verify --suite=wanxiang` | 用实际双拼码试首选、翻页和个人短语；重新部署后再试。模型文件存在和整句碰巧命中，都不能单独证明模型已加载。 |
-| 安装包、架构或版本 | `xmake build`，再运行 `xmake verify --suite=versions` | 核对 x86、x64 程序与两个安装包的版本，再在 Windows Sandbox 中实际安装。 |
+| 安装包、架构或版本 | `xmake dist`，再运行 `xmake verify --suite=versions` | 核对 x86、x64 程序与两个安装包的版本，再在 Windows Sandbox 中实际安装。 |
 
 隔离试打需要共享资源和同架构的部署器、librime DLL。单独编译设置中心不会下载模型或安装输入法。测试用户目录必须与共享目录、日用用户目录分开；不要把 `%APPDATA%\Rime` 传给 `/workspace`。
 
@@ -44,10 +44,10 @@ git switch -c feat/settings-preview
 2. **安装刚打出来的包。** 把安装 EXE 和同版模型并排放进沙盒的只读测试包目录。安装后用小鹤输入 `nihc`，按空格应上屏「你好」；再翻到第二页，分别用键盘和接管候选列表的宿主选词。这样验证的是注册后的 Windows 输入法，而不只是能启动的设置窗口。
 3. **从旧版本升级，再回退资源。** 改显示名称时，同时保留旧安装包和新安装包，用[沙盒安装测试](test/TestPersonalInstalled.ps1)的 `-PreviousInstaller` 参数指定旧包。先装旧版并放入用户配置，再覆盖安装，检查 Windows 应用列表已显示「小狼毫 · 万象」，安装位置和用户配置仍保留。最后运行资源更新包和它的 `/restore`，两次操作后都再试输入。
 
-本次三项都已实际通过。对应的历史提交是 `ef5644a`（完整 Xmake 构建与验收）和 `cc83edb`（默认构建及更名）。[CI](.github/workflows/ci.yml) 覆盖独立构建设置中心、完整打包、版本和隔离部署；桌面输入、覆盖安装和回退在 Windows Sandbox 中另验。
+本次三项都已实际通过。对应的历史提交是 `ef5644a`（完整 Xmake 构建与验收）和 `cc83edb`（默认构建及更名）。[CI](.github/workflows/ci.yml) 的 `settings` 作业用 `xmake build WeaselSettings` 独立编译设置中心；`release-kit` 作业显式用 `xmake dist` 打包，再用 `xmake verify --suite=versions` 和 `xmake verify --suite=settings` 验收版本与隔离部署。桌面输入、覆盖安装和回退在 Windows Sandbox 中另验。
 
 ## 合入和发布分开做
 
 功能验收后合回自己的 `master`。普通提交不必升版本；准备发布时，按[版本维护约定](PERSONAL.md#版本维护)分别确定程序版本和万象资源编号。只换词库或模型，可以只发资源更新包。历史标签如 `personal-v0.1.0` 保留，显示名称变化不需要重打旧标签。
 
-发布前在 `output/archives/` 核对交付物：首次安装需要 `weasel-wanxiang-<程序版本>-installer.exe` 和 `wanxiang-lts-zh-hans.gram`；已有安装只更新公共资源时使用 `wanxiang-base-<资源编号>-data.exe`。源码提交不夹带模型、安装包或个人词库。合入本地、推送到 fork、创建发布是三件事，按当次授权进行。
+发布前在 `output/archives/` 核对交付物：首次安装需要 `weasel-wanxiang-<程序版本>-installer.exe` 和 `wanxiang-lts-zh-hans.gram`；已有安装只更新公共资源时使用 `wanxiang-base-<资源编号>-data.exe`。源码提交不夹带模型、安装包或个人词库。打包只生成本地产物。合入本地、推送到 fork、打标签和创建 Git 发布都按当次明确授权进行。

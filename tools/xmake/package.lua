@@ -2,10 +2,10 @@ for _, name in ipairs({"dist", "personal-build"}) do
   task(name)
     set_menu {
       usage = "xmake " .. name .. " [--offline] [--compile-only | --data-only]",
-      description = "Build Weasel, or only its Wanxiang resource update",
+      description = "Package the x86/x64 installer and Wanxiang data update",
       options = {
         {nil, "offline", "k", nil, "Use cached dependencies and Wanxiang assets"},
-        {nil, "compile-only", "k", nil, "Build both architectures without preparing data"},
+        {nil, "compile-only", "k", nil, "Compatibility: compile both architectures without packaging"},
         {nil, "data-only", "k", nil, "Package Wanxiang data without compiling programs"}
       }
     }
@@ -25,7 +25,7 @@ for _, name in ipairs({"dist", "personal-build"}) do
           local opt = {envs = {XMAKE_CONFIGDIR = path.absolute("build/config/" .. arch)}}
           os.execv(os.programfile(), {"f", "-p", "windows", "-a", arch, "-m", "release",
                                      "--upstream=n"}, opt)
-          os.execv(os.programfile(), {"build", "personal-programs"}, opt)
+          os.execv(os.programfile(), {"build"}, opt)
         end
       end
       if compile then return end

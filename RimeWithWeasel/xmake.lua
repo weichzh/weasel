@@ -1,6 +1,7 @@
 target("RimeWithWeasel")
   set_kind("static")
   if not has_config("upstream") then
+    add_deps("native-deps")
     add_rules("personal.release", "personal.deps")
     -- Server and Deployer share one runtime copy per architecture.
     after_build(function(target)

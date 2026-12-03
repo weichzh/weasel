@@ -32,7 +32,7 @@ $shared = & .\tools\wanxiang\Prepare.ps1 -Offline
 xmake run WeaselSettings /workspace "$shared" "$PWD\build\my-trial"
 ```
 
-**要点「应用」并试打**，运行 `xmake dist --compile-only`。它会把设置中心、同架构的部署器和 librime 放到同一构建目录，无需手动复制。然后用上面的隔离工作区命令启动；不要指向日用用户目录。
+**要点「应用」并试打**，运行 `xmake build` 增量编译当前架构，首次会自动准备该架构的编译依赖。设置中心、同架构的部署器和 librime 会放在同一构建目录，无需手动复制。然后用上面的隔离工作区命令启动；不要指向日用用户目录。
 
 日用安装读取同目录的 `data` 和小狼毫用户目录，应用时调用同目录的 `WeaselDeployer.exe /deploy`。隔离验收使用 `/workspace` 时只调用 `/deploy-to`。
 
@@ -48,6 +48,6 @@ xmake run WeaselSettings /workspace "$shared" "$PWD\build\my-trial"
 
 试打读取已部署的万象方案和编译词表，使用独立的 Rime 会话和小狼毫正式候选窗口。会话不读取或写入日常 UserDB，临时学习不带回日常输入。切页、关闭或开始应用时结束会话并清空上屏结果。试打不会把文字发送到其他程序。
 
-在可交互的 Windows 桌面上运行 `xmake verify --suite=gui --trial`，可在新隔离目录验收小鹤、编辑后的固定短语、第二页选词、改肤和长短语上屏。如需整窗截图，先运行 `xmake f --trial_capture=y` 和 `xmake build WeaselSettings`，再运行 `xmake verify --suite=gui --trial-capture`。截图保留实际像素尺寸，日志中的 DPI 192 对应 200% 缩放。
+在可交互的 Windows 桌面上运行 `xmake verify --suite=gui --trial`，可在新隔离目录验收小鹤、编辑后的固定短语、第二页选词、改肤和长短语上屏。如需整窗截图，先准备好同架构的部署器和 librime，再运行 `xmake f --trial_capture=y` 和 `xmake build WeaselSettings`，再运行 `xmake verify --suite=gui --trial-capture`。截图保留实际像素尺寸，日志中的 DPI 192 对应 200% 缩放。
 
 YAML 编辑使用静态编入的 [LibYAML 0.2.5](https://github.com/yaml/libyaml/releases/tag/0.2.5) 定位语法节点，保留未修改片段的原文。许可证位于 `vendor/libyaml/License`。

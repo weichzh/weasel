@@ -2,6 +2,7 @@ target("WeaselDeployer")
   set_kind("binary")
   if not has_config("upstream") then
     add_rules("personal.release")
+    add_deps("native-deps")
     add_rules("personal.deps", {rime = true})
   end
   add_files("./*.cpp")
