@@ -20,7 +20,7 @@ class WeaselPanel {
     if (!m_current_full_icon.empty())
       DestroyIcon(m_iconFull);
   }
-  void MoveTo(RECT rc);
+  void MoveTo(RECT rc, HWND view);
   void Refresh();
   void RepositionPreview();
 
@@ -29,7 +29,7 @@ class WeaselPanel {
   void DestroyWindow();
   // release all resources associated with this panel (window + shared devices)
   void ReleaseAllResources();
-  BOOL Create(HWND parent, bool preview_mode = false);
+  BOOL Create(HWND parent, bool preview_mode = false, bool owned_popup = false);
   void SetPreviewMode(bool enabled) { m_preview_mode = enabled; }
   bool GetIsReposition() { return m_istorepos; }
 
@@ -63,7 +63,7 @@ class WeaselPanel {
 
   void _UpdateOffsetY(CRect& arc, CRect& prc);
 
-  void DoPaint();
+  bool DoPaint(HDC printDC = nullptr);
   void OnDestroy();
   HRESULT OnScroll(UINT uMsg, WPARAM wParam, LPARAM lParam);
   LRESULT OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam);
@@ -83,10 +83,12 @@ class WeaselPanel {
   RECT m_inputPos{0, 0, 0, 0};
   CPoint m_lastCursorPos = {-1, -1};
 
-  Context& m_ctx;
+  const Context& m_sourceContext;
+  Context m_ctx;
   Status& m_status;
   const bool& m_in_server;
-  UIStyle& m_style;
+  const UIStyle& m_sourceStyle;
+  UIStyle m_style;
   UIStyle& m_ostyle;
 
   int m_candidateCount;
@@ -100,7 +102,13 @@ class WeaselPanel {
   int m_offsety_aux = 0;
   bool m_istorepos = false;
   bool m_sticky = false;
+  int m_pressedCandidate = -1;
+  int m_pressedPage = -1;
+  std::wstring m_pressedText;
   float m_bar_scale = 1.0f;
+  RECT PlacementBounds(HMONITOR monitor) const;
+  HWND m_inputView = nullptr;
+  RECT m_placementBounds{};
   HMONITOR m_hMonitor = NULL;
   bool m_redraw_by_monitor_change = false;
   // ------------------------------------------------------------
@@ -120,6 +128,7 @@ class WeaselPanel {
   HWND m_hWnd;
   HWND m_parent = nullptr;
   bool m_preview_mode = false;
+  bool m_ownedPopup = false;
   bool m_preview_positioned = false;
   bool m_preview_detached = false;
   bool m_dragging = false;

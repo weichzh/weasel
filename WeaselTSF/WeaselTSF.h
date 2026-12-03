@@ -121,7 +121,7 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _IsComposing();
   BOOL _IsCurrentComposition(ITfComposition* pComposition);
   void _SetComposition(com_ptr<ITfComposition> pComposition);
-  void _SetCompositionPosition(const RECT& rc);
+  void _SetCompositionPosition(const RECT& rc, HWND view);
   BOOL _UpdateCompositionWindow(com_ptr<ITfContext> pContext);
   // Publish UI data after the composition position has been updated.
   void _FlushPendingUI();
@@ -152,6 +152,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _InitDisplayAttributeGuidAtom();
 
   com_ptr<ITfThreadMgr> _GetThreadMgr() { return _pThreadMgr; }
+  HRESULT SelectCandidateOnCurrentPage(size_t index);
+  HRESULT HighlightCandidateOnCurrentPage(size_t index);
   void HandleUICallback(size_t* const sel,
                         size_t* const hov,
                         bool* const next,
@@ -159,8 +161,11 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
  private:
   /* ui callback functions private */
-  void _SelectCandidateOnCurrentPage(const size_t index);
-  void _HandleMouseHoverEvent(const size_t index);
+  friend class CandidateCommitSession;
+  HRESULT CommitCandidate(TfEditCookie cookie,
+                          ITfContext* context,
+                          unsigned long long revision,
+                          size_t index);
   void _HandleMousePageEvent(bool* const nextPage, bool* const scrollNextPage);
   /* TSF Related */
   BOOL _InitThreadMgrEventSink();

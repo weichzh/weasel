@@ -28,6 +28,8 @@ class UI {
   virtual ~UI();
   // 创建输入法界面
   bool Create(HWND parent, bool preview_mode = false);
+  // Keep a non-activating candidate popup above its owner, not all apps.
+  bool CreateOwned(HWND owner);
   // 销毁界面
   void Destroy(bool full = false);
   // 界面显隐
@@ -41,7 +43,7 @@ class UI {
   // Reattach an undragged preview window to its parent dialog.
   void RepositionPreview();
   // 置输入焦点位置（光标跟随时移动候选窗）但不重绘
-  void UpdateInputPosition(RECT const& rc);
+  void UpdateInputPosition(RECT const& rc, HWND view = nullptr);
   // 更新界面显示内容
   void Update(Context const& ctx, Status const& status);
   Context& ctx() { return ctx_; }
@@ -57,7 +59,11 @@ class UI {
   HWND hwnd();
 
  private:
+  bool CreatePanel(HWND parent, bool preview_mode, bool owned_popup);
   the<UIImpl> pimpl_;
+  RECT input_position_{};
+  HWND input_view_{};
+  bool has_input_position_ = false;
   Context ctx_;
   Status status_;
   UIStyle style_;

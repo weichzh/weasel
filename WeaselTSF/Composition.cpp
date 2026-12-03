@@ -204,7 +204,9 @@ STDMETHODIMP CGetTextExtentEditSession::DoEditSession(TfEditCookie ec) {
         rc.bottom += offsety;
       }
     }
-    _pTextService->_SetCompositionPosition(rc);
+    HWND view = nullptr;
+    _pContextView->GetWnd(&view);
+    _pTextService->_SetCompositionPosition(rc, view);
   }
   return S_OK;
 }
@@ -227,7 +229,7 @@ BOOL WeaselTSF::_UpdateCompositionWindow(com_ptr<ITfContext> pContext) {
   return SUCCEEDED(hr);
 }
 
-void WeaselTSF::_SetCompositionPosition(const RECT& rc) {
+void WeaselTSF::_SetCompositionPosition(const RECT& rc, HWND view) {
   /* Test if rect is valid.
    * If it is invalid during CUAS test, we need to apply CUAS workaround */
   if (!_fCUASWorkaroundTested) {
@@ -241,7 +243,7 @@ void WeaselTSF::_SetCompositionPosition(const RECT& rc) {
   _rc.left = _rc.right = rc.left;
   _rc.top = _rc.bottom = rc.bottom;
   m_client.UpdateInputPosition(rc);
-  _cand->UpdateInputPosition(rc);
+  _cand->UpdateInputPosition(rc, view);
   _FlushPendingUI();
 }
 

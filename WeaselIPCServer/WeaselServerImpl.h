@@ -61,7 +61,8 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
   DWORD OnFocusOut(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
                               DWORD wParam,
-                              DWORD lParam);
+                              DWORD lParam,
+                              DWORD clientPid);
   DWORD OnStartMaintenance(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnEndMaintenance(WEASEL_IPC_COMMAND uMsg, DWORD wParam, DWORD lParam);
   DWORD OnCommitComposition(WEASEL_IPC_COMMAND uMsg,
@@ -97,7 +98,7 @@ class ServerImpl : public CWindowImpl<ServerImpl, CWindow, ServerWinTraits>
  private:
   void _Finailize();
   template <typename _Resp>
-  void HandlePipeMessage(PipeMessage pipe_msg, _Resp resp);
+  void HandlePipeMessage(PipeMessage pipe_msg, DWORD clientPid, _Resp resp);
 
   std::unique_ptr<PipeServer> channel;
   std::unique_ptr<boost::thread> pipeThread;

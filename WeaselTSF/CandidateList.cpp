@@ -2,6 +2,7 @@
 
 #include "WeaselTSF.h"
 #include "CandidateList.h"
+#include "EditSession.h"
 #include <KeyEvent.h>
 #include <math.h>
 
@@ -57,11 +58,10 @@ STDMETHODIMP_(ULONG) CCandidateList::Release(void) {
 }
 
 STDMETHODIMP CCandidateList::GetDescription(BSTR* pbstr) {
-  static auto str = SysAllocString(L"Candidate List");
-  if (pbstr) {
-    *pbstr = str;
-  }
-  return S_OK;
+  if (!pbstr)
+    return E_INVALIDARG;
+  *pbstr = SysAllocString(L"Candidate List");
+  return *pbstr ? S_OK : E_OUTOFMEMORY;
 }
 
 STDMETHODIMP CCandidateList::GetGUID(GUID* pguid) {
@@ -74,7 +74,7 @@ STDMETHODIMP CCandidateList::GetGUID(GUID* pguid) {
 }
 
 STDMETHODIMP CCandidateList::Show(BOOL showCandidateWindow) {
-  if (showCandidateWindow)
+  if (showCandidateWindow && _pbShow)
     _ui->Show();
   else
     _ui->Hide();
@@ -96,15 +96,10 @@ STDMETHODIMP CCandidateList::GetUpdatedFlags(DWORD* pdwFlags) {
 }
 
 STDMETHODIMP CCandidateList::GetDocumentMgr(ITfDocumentMgr** ppdim) {
+  if (!ppdim)
+    return E_INVALIDARG;
   *ppdim = nullptr;
-  auto pThreadMgr = _tsf->_GetThreadMgr();
-  if (pThreadMgr == nullptr) {
-    return E_FAIL;
-  }
-  if (FAILED(pThreadMgr->GetFocus(ppdim)) || (*ppdim == nullptr)) {
-    return E_FAIL;
-  }
-  return S_OK;
+  return _pContextDocument ? _pContextDocument->GetDocumentMgr(ppdim) : E_FAIL;
 }
 
 STDMETHODIMP CCandidateList::GetCount(UINT* pCandidateCount) {
@@ -118,15 +113,17 @@ STDMETHODIMP CCandidateList::GetSelection(UINT* pSelectedCandidateIndex) {
 }
 
 STDMETHODIMP CCandidateList::GetString(UINT uIndex, BSTR* pbstr) {
+  if (!pbstr)
+    return E_INVALIDARG;
   *pbstr = nullptr;
   auto& cinfo = _ui->ctx().cinfo;
   if (uIndex >= cinfo.candies.size())
     return E_INVALIDARG;
 
   auto& str = cinfo.candies[uIndex].str;
-  *pbstr = SysAllocStringLen(str.c_str(), static_cast<UINT>(str.size()) + 1);
+  *pbstr = SysAllocStringLen(str.c_str(), static_cast<UINT>(str.size()));
 
-  return S_OK;
+  return *pbstr ? S_OK : E_OUTOFMEMORY;
 }
 
 STDMETHODIMP CCandidateList::GetPageIndex(UINT* pIndex,
@@ -156,16 +153,27 @@ STDMETHODIMP CCandidateList::GetCurrentPage(UINT* puPage) {
 }
 
 STDMETHODIMP CCandidateList::SetSelection(UINT nIndex) {
-  _ui->ctx().cinfo.highlighted = nIndex;
-  return S_OK;
+  if (nIndex >= _ui->ctx().cinfo.candies.size())
+    return E_INVALIDARG;
+  const auto revision = _revision;
+  const HRESULT hr = _tsf->HighlightCandidateOnCurrentPage(nIndex);
+  if (hr == S_OK && revision == _revision) {
+    _ui->ctx().cinfo.highlighted = nIndex;
+    _hostSelected = true;
+    _hostSelectionRevision = revision;
+  }
+  return hr;
 }
 
 STDMETHODIMP CCandidateList::Finalize(void) {
-  Destroy();
-  return S_OK;
+  if (_hostSelected && _hostSelectionRevision != _revision)
+    return S_FALSE;
+  return _tsf->SelectCandidateOnCurrentPage(_ui->ctx().cinfo.highlighted);
 }
 
 STDMETHODIMP CCandidateList::Abort(void) {
+  if (!FocusedContext())
+    return S_FALSE;
   _tsf->_AbortComposition(true);
   Destroy();
   return S_OK;
@@ -184,8 +192,11 @@ STDMETHODIMP CCandidateList::GetSelectionStyle(
 STDMETHODIMP CCandidateList::OnKeyDown(WPARAM wParam,
                                        LPARAM lParam,
                                        BOOL* pIsEaten) {
-  *pIsEaten = TRUE;
-  return S_OK;
+  if (!pIsEaten)
+    return E_INVALIDARG;
+  *pIsEaten = FALSE;
+  auto context = FocusedContext();
+  return context ? _tsf->OnKeyDown(context, wParam, lParam, pIsEaten) : S_OK;
 }
 
 STDMETHODIMP CCandidateList::ShowCandidateNumbers(BOOL* pIsShow) {
@@ -194,7 +205,6 @@ STDMETHODIMP CCandidateList::ShowCandidateNumbers(BOOL* pIsShow) {
 }
 
 STDMETHODIMP CCandidateList::FinalizeExactCompositionString() {
-  _tsf->_AbortComposition(false);
   return E_NOTIMPL;
 }
 
@@ -208,6 +218,12 @@ void CCandidateList::UpdateUI(const Context& ctx, const Status& status) {
   /// In UWP, candidate window will only be shown
   /// if it is owned by active view window
   //_UpdateOwner();
+  const auto& previous = _ui->ctx();
+  if (previous.preedit != ctx.preedit ||
+      previous.cinfo.currentPage != ctx.cinfo.currentPage ||
+      previous.cinfo.candies != ctx.cinfo.candies ||
+      previous.cinfo.labels != ctx.cinfo.labels)
+    ++_revision;
   _ui->Update(ctx, status);
   if (_uiStarted)
     _UpdateUIElement();
@@ -222,8 +238,8 @@ void CCandidateList::UpdateStyle(const UIStyle& sty) {
   _ui->style() = sty;
 }
 
-void CCandidateList::UpdateInputPosition(RECT const& rc) {
-  _ui->UpdateInputPosition(rc);
+void CCandidateList::UpdateInputPosition(RECT const& rc, HWND view) {
+  _ui->UpdateInputPosition(rc, view);
 }
 
 void CCandidateList::Destroy() {
@@ -254,8 +270,8 @@ HWND CCandidateList::_GetActiveWnd() {
   _pContextDocument = nullptr;
 
   if (pThreadMgr != nullptr && SUCCEEDED(pThreadMgr->GetFocus(&pDocumentMgr)) &&
-      SUCCEEDED(pDocumentMgr->GetTop(&pContext)) &&
-      SUCCEEDED(pContext->GetActiveView(&pContextView))) {
+      pDocumentMgr && SUCCEEDED(pDocumentMgr->GetTop(&pContext)) && pContext &&
+      SUCCEEDED(pContext->GetActiveView(&pContextView)) && pContextView) {
     // Set current context
     _pContextDocument = pContext;
     pContextView->GetWnd(&w);
@@ -306,13 +322,15 @@ void CCandidateList::StartUI() {
                               bool* const next, bool* const scroll_next) {
       _tsf->HandleUICallback(sel, hov, next, scroll_next);
     });
+  HWND view = _GetActiveWnd();
+  _hostSelected = false;
   if (FAILED(pUIElementMgr->BeginUIElement(this, &_pbShow, &uiid)))
     return;
   _uiStarted = true;
   // pUIElementMgr->UpdateUIElement(uiid);
   if (_pbShow) {
     _ui->style() = _style;
-    _MakeUIWindow();
+    _ui->Create(view);
     if (!_ui_warmed_up && _ui->hwnd() != nullptr) {
       // Warm up render resources before first visible paint in TSF path.
       _ui->Refresh();
@@ -336,6 +354,8 @@ void CCandidateList::EndUI() {
       emgr->EndUIElement(uiid);
   }
   _uiStarted = false;
+  ++_revision;
+  _pContextDocument = nullptr;
   _DisposeUIWindow();
 }
 
@@ -361,9 +381,17 @@ void CCandidateList::_DisposeUIWindowAll() {
   _ui_warmed_up = false;
 }
 
-void CCandidateList::_MakeUIWindow() {
-  HWND p = _GetActiveWnd();
-  _ui->Create(p);
+com_ptr<ITfContext> CCandidateList::FocusedContext() {
+  auto thread = _tsf->_GetThreadMgr();
+  com_ptr<ITfDocumentMgr> document;
+  com_ptr<ITfContext> top;
+  BOOL focused = FALSE;
+  if (!_uiStarted || !_pContextDocument || !thread ||
+      FAILED(thread->IsThreadFocus(&focused)) || !focused ||
+      FAILED(thread->GetFocus(&document)) || !document ||
+      FAILED(document->GetTop(&top)) || top != _pContextDocument)
+    return nullptr;
+  return top;
 }
 
 void WeaselTSF::_UpdateUI(const Context& ctx, const Status& status) {
@@ -394,17 +422,52 @@ void WeaselTSF::_DeleteCandidateList() {
   _cand->Destroy();
 }
 
-void WeaselTSF::_SelectCandidateOnCurrentPage(size_t index) {
+class CandidateCommitSession : public CEditSession {
+ public:
+  CandidateCommitSession(WeaselTSF* service,
+                         ITfContext* context,
+                         unsigned long long revision,
+                         size_t index)
+      : CEditSession(service, context), revision_(revision), index_(index) {}
+  STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+    return _pTextService->CommitCandidate(ec, _pContext, revision_, index_);
+  }
+
+ private:
+  unsigned long long revision_;
+  size_t index_;
+};
+
+HRESULT WeaselTSF::SelectCandidateOnCurrentPage(size_t index) {
+  auto context = _cand->FocusedContext();
+  UINT count = 0;
+  _cand->GetCount(&count);
+  if (index >= count)
+    return E_INVALIDARG;
+  if (!context)
+    return S_FALSE;
+  com_ptr<CandidateCommitSession> request;
+  request.Attach(
+      new CandidateCommitSession(this, context, _cand->Revision(), index));
+  HRESULT result = E_FAIL;
+  HRESULT hr = context->RequestEditSession(
+      _tfClientId, request, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE, &result);
+  return FAILED(hr) ? hr : (result == TF_S_ASYNC ? S_OK : result);
+}
+
+HRESULT WeaselTSF::CommitCandidate(TfEditCookie cookie,
+                                   ITfContext* context,
+                                   unsigned long long revision,
+                                   size_t index) {
+  if (_cand->Revision() != revision || _cand->FocusedContext() != context ||
+      _pEditSessionContext != context || !m_client.Echo())
+    return S_FALSE;
+  // The original selection IPC queues the engine commit without a response.
+  // Read it in this document's write session, not via a synthetic global key.
   m_client.SelectCandidateOnCurrentPage(index);
-  // simulate a VK_SELECT presskey to get data back and DoEditSession
-  // the simulated keycode must be the one make TranslateKeycode Non-Zero return
-  // fix me: are there any better ways?
-  INPUT inputs[2];
-  inputs[0].type = INPUT_KEYBOARD;
-  inputs[0].ki = {VK_SELECT, 0, 0, 0, 0};
-  inputs[1].type = INPUT_KEYBOARD;
-  inputs[1].ki = {VK_SELECT, 0, KEYEVENTF_KEYUP, 0, 0};
-  ::SendInput(sizeof(inputs) / sizeof(INPUT), inputs, sizeof(INPUT));
+  m_client.ProcessKeyEvent(0);
+  DoEditSession(cookie);
+  return S_OK;
 }
 
 void WeaselTSF::_HandleMousePageEvent(bool* const nextPage,
@@ -435,24 +498,31 @@ void WeaselTSF::_HandleMousePageEvent(bool* const nextPage,
   _UpdateComposition(_pEditSessionContext);
 }
 
-void WeaselTSF::_HandleMouseHoverEvent(const size_t index) {
+HRESULT WeaselTSF::HighlightCandidateOnCurrentPage(size_t index) {
+  auto context = _cand->FocusedContext();
+  if (!context)
+    return S_FALSE;
   UINT current_select = 0;
   _cand->GetSelection(&current_select);
 
   if (index != current_select) {
-    m_client.HighlightCandidateOnCurrentPage(index);
-    _UpdateComposition(_pEditSessionContext);
+    if (!m_client.HighlightCandidateOnCurrentPage(index))
+      return E_FAIL;
+    _UpdateComposition(context);
   }
+  return S_OK;
 }
 
 void WeaselTSF::HandleUICallback(size_t* const sel,
                                  size_t* const hov,
                                  bool* const next,
                                  bool* const scroll_next) {
+  if (!_cand->FocusedContext())
+    return;
   if (sel)
-    _SelectCandidateOnCurrentPage(*sel);
+    SelectCandidateOnCurrentPage(*sel);
   else if (hov)
-    _HandleMouseHoverEvent(*hov);
+    HighlightCandidateOnCurrentPage(*hov);
   else if (next || scroll_next)
     _HandleMousePageEvent(next, scroll_next);
 }

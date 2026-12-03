@@ -49,13 +49,15 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
   /* Update */
   void UpdateUI(const weasel::Context& ctx, const weasel::Status& status);
   void UpdateStyle(const weasel::UIStyle& sty);
-  void UpdateInputPosition(RECT const& rc);
+  void UpdateInputPosition(RECT const& rc, HWND view);
   void Destroy();
   void DestroyAll();
   void StartUI();
   void EndUI();
 
   com_ptr<ITfContext> GetContextDocument();
+  com_ptr<ITfContext> FocusedContext();
+  unsigned long long Revision() const { return _revision; }
   bool GetIsReposition() {
     if (_ui)
       return _ui->GetIsReposition();
@@ -75,7 +77,6 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
   void _DisposeUIWindow();
   // for CCandidateList::Destroy(), when inputing app exit
   void _DisposeUIWindowAll();
-  void _MakeUIWindow();
 
   std::unique_ptr<weasel::UI> _ui;
   DWORD _cRef;
@@ -86,6 +87,9 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
 
   BOOL _pbShow;
   bool _uiStarted = false;
+  unsigned long long _revision = 0;
+  unsigned long long _hostSelectionRevision = 0;
+  bool _hostSelected = false;
   weasel::UIStyle _style;
   bool _ui_warmed_up = false;
 

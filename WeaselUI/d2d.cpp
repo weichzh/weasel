@@ -737,7 +737,8 @@ void D2D::ParseFontFace(const std::wstring& fontFaceStr,
 void D2D::GetTextSize(const wstring& text,
                       size_t nCount,
                       PtTextFormat& pTextFormat,
-                      LPSIZE lpSize) {
+                      LPSIZE lpSize,
+                      int widthLimit) {
   D2D1_SIZE_F sz;
 
   if (!pTextFormat) {
@@ -761,9 +762,12 @@ void D2D::GetTextSize(const wstring& text,
     HR(pTextLayout->SetFlowDirection(flow));
   } else
     HR(m_pWriteFactory->CreateTextLayout(
-        text.c_str(), (int)nCount, pTextFormat.Get(), (float)m_style.max_width,
-        0, pTextLayout.ReleaseAndGetAddressOf()));
+        text.c_str(), (int)nCount, pTextFormat.Get(),
+        (float)(widthLimit ? widthLimit : m_style.max_width), 0,
+        pTextLayout.ReleaseAndGetAddressOf()));
 
+  if (widthLimit)
+    pTextLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
   DWRITE_TEXT_METRICS textMetrics;
   HR(pTextLayout->GetMetrics(&textMetrics));
   sz = D2D1::SizeF(ceil(textMetrics.widthIncludingTrailingWhitespace),
@@ -782,7 +786,8 @@ void D2D::GetTextSize(const wstring& text,
         DWRITE_READING_DIRECTION_TOP_TO_BOTTOM));
     HR(pTextLayout->SetFlowDirection(flow));
   } else {
-    auto max_width = m_style.max_width == 0
+    auto max_width = widthLimit ? widthLimit
+                     : m_style.max_width == 0
                          ? textMetrics.widthIncludingTrailingWhitespace
                          : m_style.max_width;
     HR(m_pWriteFactory->CreateTextLayout(
@@ -790,6 +795,8 @@ void D2D::GetTextSize(const wstring& text,
         textMetrics.height, pTextLayout.ReleaseAndGetAddressOf()));
   }
 
+  if (widthLimit)
+    pTextLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
   DWRITE_OVERHANG_METRICS overhangMetrics;
   HR(pTextLayout->GetOverhangMetrics(&overhangMetrics));
   {

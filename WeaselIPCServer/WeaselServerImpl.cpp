@@ -10,7 +10,7 @@ class PipeServer : public PipeChannel<DWORD, PipeMessage> {
  public:
   using ServerRunner = std::function<void()>;
   using Respond = std::function<void(Msg)>;
-  using ServerHandler = std::function<void(PipeMessage, Respond)>;
+  using ServerHandler = std::function<void(PipeMessage, DWORD, Respond)>;
 
   PipeServer(std::wstring&& pn_cmd, SECURITY_ATTRIBUTES* s);
 
@@ -187,9 +187,10 @@ int ServerImpl::Run() {
   // auto handler = boost::bind(&ServerImpl::HandlePipeMessage, this);
   // auto listener = boost::bind(&PipeServer::Listen, channel.get(), handler);
   //
-  auto listener = [this](PipeMessage msg, PipeServer::Respond resp) -> void {
+  auto listener = [this](PipeMessage msg, DWORD clientPid,
+                         PipeServer::Respond resp) -> void {
     std::lock_guard guard(g_api_mutex);
-    HandlePipeMessage(msg, resp);
+    HandlePipeMessage(msg, clientPid, resp);
   };
   pipeThread = std::make_unique<boost::thread>(
       [this, &listener]() { channel->Listen(listener); });
@@ -268,7 +269,8 @@ DWORD ServerImpl::OnFocusOut(WEASEL_IPC_COMMAND uMsg,
 
 DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
                                         DWORD wParam,
-                                        DWORD lParam) {
+                                        DWORD lParam,
+                                        DWORD clientPid) {
   if (!m_pRequestHandler)
     return 0;
   /*
@@ -304,7 +306,19 @@ DWORD ServerImpl::OnUpdateInputPosition(WEASEL_IPC_COMMAND uMsg,
     rc = {lt.x, lt.y, rb.x, rb.y};
   }
 
-  m_pRequestHandler->UpdateInputPosition(rc, lParam);
+  HWND view = nullptr;
+  DWORD foregroundPid = 0;
+  const HWND foreground = GetForegroundWindow();
+  const DWORD thread = GetWindowThreadProcessId(foreground, &foregroundPid);
+  if (clientPid && foregroundPid == clientPid) {
+    GUITHREADINFO info{sizeof(info)};
+    if (GetGUIThreadInfo(thread, &info) && info.hwndFocus &&
+        GetAncestor(info.hwndFocus, GA_ROOT) == foreground)
+      view = info.hwndFocus;
+    else
+      view = foreground;
+  }
+  m_pRequestHandler->UpdateInputPosition(rc, lParam, view);
   return 0;
 }
 
@@ -356,7 +370,8 @@ DWORD ServerImpl::OnHighlightCandidateOnCurrentPage(WEASEL_IPC_COMMAND uMsg,
       *channel << msg;
       return true;
     };
-    m_pRequestHandler->HighlightCandidateOnCurrentPage(wParam, lParam, eat);
+    return m_pRequestHandler->HighlightCandidateOnCurrentPage(wParam, lParam,
+                                                              eat);
   }
   return 0;
 }
@@ -369,7 +384,7 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
       *channel << msg;
       return true;
     };
-    m_pRequestHandler->ChangePage(wParam, lParam, eat);
+    return m_pRequestHandler->ChangePage(wParam, lParam, eat);
   }
   return 0;
 }
@@ -391,7 +406,14 @@ DWORD ServerImpl::OnChangePage(WEASEL_IPC_COMMAND uMsg,
   }
 
 template <typename _Resp>
-void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
+void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg,
+                                   DWORD clientPid,
+                                   _Resp resp) {
+  if (pipe_msg.Msg == WEASEL_IPC_UPDATE_INPUT_POS) {
+    resp(OnUpdateInputPosition(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam,
+                               clientPid));
+    return;
+  }
   DWORD result;
 
   MAP_PIPE_MSG_HANDLE(pipe_msg.Msg, pipe_msg.wParam, pipe_msg.lParam)
@@ -402,7 +424,6 @@ void ServerImpl::HandlePipeMessage(PipeMessage pipe_msg, _Resp resp) {
   PIPE_MSG_HANDLE(WEASEL_IPC_SHUTDOWN_SERVER, OnShutdownServer)
   PIPE_MSG_HANDLE(WEASEL_IPC_FOCUS_IN, OnFocusIn)
   PIPE_MSG_HANDLE(WEASEL_IPC_FOCUS_OUT, OnFocusOut)
-  PIPE_MSG_HANDLE(WEASEL_IPC_UPDATE_INPUT_POS, OnUpdateInputPosition)
   PIPE_MSG_HANDLE(WEASEL_IPC_START_MAINTENANCE, OnStartMaintenance)
   PIPE_MSG_HANDLE(WEASEL_IPC_END_MAINTENANCE, OnEndMaintenance)
   PIPE_MSG_HANDLE(WEASEL_IPC_COMMIT_COMPOSITION, OnCommitComposition)
@@ -443,10 +464,12 @@ PipeServer::ServerRunner PipeServer::GetServerRunner(
 
 void PipeServer::_ProcessPipeThread(HANDLE pipe, ServerHandler const& handler) {
   try {
+    ULONG clientPid = 0;
+    GetNamedPipeClientProcessId(pipe, &clientPid);
     for (;;) {
       Res msg;
       _Receive(pipe, &msg, sizeof(msg));
-      handler(msg, [this, pipe](Msg resp) { _Send(pipe, resp); });
+      handler(msg, clientPid, [this, pipe](Msg resp) { _Send(pipe, resp); });
     }
   } catch (...) {
     _FinalizePipe(pipe);

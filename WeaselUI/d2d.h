@@ -127,7 +127,8 @@ struct D2D {
   void GetTextSize(const wstring& text,
                    size_t nCount,
                    PtTextFormat& pTextFormat,
-                   LPSIZE lpSize);
+                   LPSIZE lpSize,
+                   int widthLimit = 0);
   void SetFontFallback(PtTextFormat textFormat,
                        const std::vector<std::wstring>& fontVector);
   void ParseFontFace(const std::wstring& fontFaceStr,

@@ -36,6 +36,28 @@ void HorizontalLayout::DoLayout() {
     w = offsetX + real_margin_x;
     for (auto i = 0; i < candidates_count && i < MAX_CANDIDATES_COUNT; ++i) {
       int current_cand_width = 0;
+      if (_bounded && _style.layout_type == UIStyle::LAYOUT_HORIZONTAL &&
+          _style.max_width > 0) {
+        // Reserve the label, highlight mark, margins and both inter-field
+        // gaps before wrapping the actual candidate text and annotation.
+        const int budget =
+            (std::max<LONG>)(1, _style.max_width - 2 * real_margin_x -
+                                    _candidateLabelSizes[i].cx -
+                                    (i == id ? base_offset : 0) -
+                                    2 * _style.hilite_spacing - 4);
+        auto& textSize = _candidateTextSizes[i];
+        auto& noteSize = _candidateCommentSizes[i];
+        if (textSize.cx + noteSize.cx > budget) {
+          const int noteWidth = (std::min<LONG>)(noteSize.cx, budget / 3);
+          if (noteWidth > 0 && noteSize.cx > noteWidth)
+            _pD2D->GetTextSize(comments[i].str, comments[i].str.size(),
+                               _pD2D->pCommentFormat, &noteSize, noteWidth);
+          const int textWidth = (std::max<LONG>)(1, budget - noteSize.cx);
+          if (textSize.cx > textWidth)
+            _pD2D->GetTextSize(candidates[i].str, candidates[i].str.size(),
+                               _pD2D->pTextFormat, &textSize, textWidth);
+        }
+      }
       if (i > 0)
         w += _style.candidate_spacing;
       if (id == i)

@@ -6,8 +6,11 @@
 #include <filesystem>
 #include <memory>
 #include <resource.h>
+#include <utility>
 #include <windowsx.h>
 #include <wrl/client.h>
+
+#pragma comment(lib, "msimg32.lib")
 
 namespace fs = std::filesystem;
 
@@ -78,12 +81,13 @@ void LoadIconIfNeed(wstring& oicofile,
 
 WeaselPanel::WeaselPanel(UI& ui)
     : m_hWnd(nullptr),
-      m_ctx(ui.ctx()),
+      m_sourceContext(ui.ctx()),
       m_layout(nullptr),
       m_pD2D(nullptr),
       m_status(ui.status()),
       m_in_server(ui.InServer()),
-      m_style(ui.style()),
+      m_sourceStyle(ui.style()),
+      m_style(m_sourceStyle),
       m_uiCallback(ui.uiCallback()),
       m_ostyle(ui.ostyle()),
       m_candidateCount(0),
@@ -149,6 +153,8 @@ bool WeaselPanel::IsCountingDown() const {
 void WeaselPanel::ShowWindow(int nCmdShow) {
   if (IsLoaderLockHeld())
     return;
+  if (nCmdShow == SW_HIDE)
+    m_pressedCandidate = -1;
   ::ShowWindow(m_hWnd, nCmdShow);
   if (m_pD2D) {
     if (nCmdShow != SW_HIDE) {
@@ -194,8 +200,46 @@ void WeaselPanel::ReleaseAllResources() {
   D2D::ReleaseDeferred();
 }
 
-void WeaselPanel::MoveTo(RECT rc) {
-  if (!m_hWnd || !m_layout || !m_pD2D || IsLoaderLockHeld())
+RECT WeaselPanel::PlacementBounds(HMONITOR monitor) const {
+  ThreadDpiAwarenessScope dpi;
+  MONITORINFO info{sizeof(info)};
+  if (!GetMonitorInfo(monitor, &info))
+    return {};
+  if (m_preview_mode || IS_FULLSCREENLAYOUT(m_sourceStyle))
+    return info.rcWork;
+
+  const HWND root = GetAncestor(m_inputView, GA_ROOT);
+  if (!root || root != GetAncestor(GetForegroundWindow(), GA_ROOT) ||
+      !IsWindowVisible(root) || IsIconic(root))
+    return info.rcWork;
+  RECT client{};
+  if (!GetClientRect(root, &client) || IsRectEmpty(&client))
+    return info.rcWork;
+  MapWindowPoints(root, HWND_DESKTOP, reinterpret_cast<POINT*>(&client), 2);
+  RECT bounds{};
+  if (!IntersectRect(&bounds, &info.rcWork, &client))
+    return info.rcWork;
+
+  const auto dpiValue = GetDpiForWindow(root);
+  const int tolerance = MulDiv(8, dpiValue ? dpiValue : 96, 96);
+  RECT nearView = bounds;
+  InflateRect(&nearView, tolerance, tolerance);
+  const POINT caret{m_inputPos.left, m_inputPos.top};
+  if (!PtInRect(&nearView, caret) ||
+      bounds.right - bounds.left < MulDiv(160, dpiValue ? dpiValue : 96, 96) ||
+      bounds.bottom - bounds.top < MulDiv(72, dpiValue ? dpiValue : 96, 96))
+    return info.rcWork;
+  return bounds;
+}
+
+void WeaselPanel::MoveTo(RECT rc, HWND view) {
+  m_inputView = m_ownedPopup ? m_parent : view;
+  if (!m_layout) {
+    m_inputPos = rc;
+    m_inputPos.bottom += 6;
+    return;
+  }
+  if (!m_hWnd || !m_pD2D || IsLoaderLockHeld())
     return;
   m_redraw_by_monitor_change = false;
   bool should_reset_sticky =
@@ -206,7 +250,10 @@ void WeaselPanel::MoveTo(RECT rc) {
     m_inputPos = rc;
     m_inputPos.bottom += 6;
     _Reposition(true);
-    RedrawWindow();
+    if (m_redraw_by_monitor_change)
+      Refresh();
+    else
+      RedrawWindow();
     return;
   }
   if (m_style.ascii_tip_follow_cursor && m_ctx.empty() &&
@@ -217,9 +264,7 @@ void WeaselPanel::MoveTo(RECT rc) {
     m_inputPos = irc;
     _Reposition(true);
     RedrawWindow();
-  } else if (!(rc.left == m_inputPos.left && rc.bottom != m_inputPos.bottom &&
-               abs(rc.bottom - m_inputPos.bottom) < 6) ||
-             m_layout->ShouldDisplayStatusIcon()) {
+  } else {
     m_inputPos = rc;
     m_inputPos.bottom += 6;
     bool m_istorepos_buf = m_istorepos;
@@ -286,8 +331,8 @@ void WeaselPanel::_CreateLayout() {
           std::make_unique<VerticalLayout>(m_style, m_ctx, m_status, m_pD2D);
     } else if (m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL ||
                m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL_FULLSCREEN) {
-      layout =
-          std::make_unique<HorizontalLayout>(m_style, m_ctx, m_status, m_pD2D);
+      layout = std::make_unique<HorizontalLayout>(m_style, m_ctx, m_status,
+                                                  m_pD2D, !m_preview_mode);
     }
   }
   if (IS_FULLSCREENLAYOUT(m_style)) {
@@ -306,6 +351,8 @@ void WeaselPanel::_UpdateHideCandidates() {
   if (m_lastCandidateCount > 0 && m_candidateCount == 0) {
     m_sticky = false;
   }
+  if (m_ctx.cinfo.currentPage != m_pressedPage || m_candidateCount == 0)
+    m_pressedCandidate = -1;
   m_lastCandidateCount = m_candidateCount;
   // check if to hide candidates window
   // show tips status, two kind of situation: 1) only aux strings, don't care
@@ -330,15 +377,53 @@ void WeaselPanel::_UpdateHideCandidates() {
 }
 
 void WeaselPanel::Refresh() {
+  ThreadDpiAwarenessScope dpi;
   if (!m_hWnd || IsLoaderLockHeld())
     return;
   if (!m_pD2D)
     m_pD2D = std::make_shared<D2D>(m_style);
   m_pD2D->AttachWindow(m_hWnd);
+  m_style = m_sourceStyle;
+  m_placementBounds =
+      PlacementBounds(MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST));
+  if (!m_preview_mode && m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL &&
+      !IsRectEmpty(&m_placementBounds)) {
+    const int width =
+        static_cast<int>((m_placementBounds.right - m_placementBounds.left) /
+                         m_pD2D->m_dpiScaleLayout);
+    // The horizontal layout's width excludes its two outer offsets.
+    const int frame =
+        2 * (m_style.shadow_radius
+                 ? abs(m_style.shadow_offset_x) + 2 * m_style.shadow_radius
+                 : 0) +
+        4 * m_style.border;
+    const int available = (std::max)(1, width - frame);
+    m_style.max_width = m_style.max_width > 0
+                            ? (std::min)(m_style.max_width, available)
+                            : available;
+    m_style.min_width = (std::min)(m_style.min_width, available);
+  }
+
   if (!m_style.font_face.empty() &&
       (m_ostyle != m_style || !m_pD2D->pTextFormat))
     m_pD2D->InitDirectWriteResources();
   m_ostyle = m_style;
+  m_ctx = m_sourceContext;
+  const int limit = m_style.candidate_abbreviate_length;
+  if (limit > 0) {
+    for (auto& candidate : m_ctx.cinfo.candies) {
+      auto& text = candidate.str;
+      if (text.size() <= static_cast<size_t>(limit))
+        continue;
+      size_t head = limit - 1;
+      size_t tail = text.size() - 1;
+      if (head && IS_LOW_SURROGATE(text[head]))
+        --head;
+      if (IS_LOW_SURROGATE(text[tail]))
+        --tail;
+      text = text.substr(0, head) + L"..." + text.substr(tail);
+    }
+  }
   _UpdateHideCandidates();
   auto hr = m_pD2D->direct3dDevice
                 ? m_pD2D->direct3dDevice->GetDeviceRemovedReason()
@@ -379,13 +464,15 @@ void WeaselPanel::RepositionPreview() {
   m_preview_positioned = true;
 }
 
-BOOL WeaselPanel::Create(HWND parent, bool preview_mode) {
+BOOL WeaselPanel::Create(HWND parent, bool preview_mode, bool owned_popup) {
   if (IsLoaderLockHeld())
     return FALSE;
   D2D::ReleaseDeferred();
   if (m_hWnd)
     return !!m_hWnd;
   m_parent = parent;
+  m_ownedPopup = owned_popup;
+  m_style = m_sourceStyle;
   m_preview_mode = preview_mode;
   m_preview_positioned = false;
   m_preview_detached = false;
@@ -408,11 +495,16 @@ BOOL WeaselPanel::Create(HWND parent, bool preview_mode) {
   }
   ThreadDpiAwarenessScope dpi_scope;
   const DWORD ex_style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE |
-                         (m_preview_mode ? 0 : WS_EX_TOPMOST) |
+                         (m_preview_mode || owned_popup ? 0 : WS_EX_TOPMOST) |
                          WS_EX_NOREDIRECTIONBITMAP;
-  m_hWnd = CreateWindowEx(
-      ex_style, L"WeaselPanel", L"WeaselPanel", WS_POPUP | WS_CLIPSIBLINGS,
-      CW_USEDEFAULT, CW_USEDEFAULT, 10, 10, parent, nullptr, hInstance, this);
+  RECT ownerRect{};
+  if (owned_popup)
+    GetWindowRect(parent, &ownerRect);
+  m_hWnd = CreateWindowEx(ex_style, L"WeaselPanel", L"WeaselPanel",
+                          WS_POPUP | WS_CLIPSIBLINGS,
+                          owned_popup ? ownerRect.left : CW_USEDEFAULT,
+                          owned_popup ? ownerRect.top : CW_USEDEFAULT, 10, 10,
+                          parent, nullptr, hInstance, this);
   if (m_hWnd) {
     if (!m_pD2D) {
       DEBUG << "m_style.font_face: " << m_style.font_face;
@@ -456,13 +548,59 @@ void WeaselPanel::_UpdateOffsetY(CRect& arc, CRect& prc) {
   }
 }
 
-void WeaselPanel::DoPaint() {
+// An owned trial popup uses DirectComposition, so ordinary GDI window
+// capture cannot see it. WM_PRINT can copy the same premultiplied frame.
+static bool PrintFrame(const D2D& device, HDC target) {
+  const auto size = device.bitmap->GetPixelSize();
+  const auto properties = D2D1::BitmapProperties1(
+      D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+      device.bitmap->GetPixelFormat());
+  ComPtr<ID2D1Bitmap1> pixels;
+  if (FAILED(device.dc->CreateBitmap(size, nullptr, 0, properties, &pixels)) ||
+      FAILED(pixels->CopyFromBitmap(nullptr, device.bitmap.Get(), nullptr)))
+    return false;
+  D2D1_MAPPED_RECT map{};
+  if (FAILED(pixels->Map(D2D1_MAP_OPTIONS_READ, &map)))
+    return false;
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = static_cast<LONG>(size.width);
+  info.bmiHeader.biHeight = -static_cast<LONG>(size.height);
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  auto dc = CreateCompatibleDC(target);
+  void* bits = nullptr;
+  auto bitmap =
+      CreateDIBSection(target, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  bool copied = false;
+  if (dc && bitmap) {
+    const size_t stride = 4 * static_cast<size_t>(size.width);
+    for (UINT y = 0; y < size.height; ++y)
+      memcpy(static_cast<BYTE*>(bits) + y * stride,
+             map.bits + y * static_cast<size_t>(map.pitch), stride);
+    auto old = SelectObject(dc, bitmap);
+    const auto width = static_cast<int>(size.width);
+    const auto height = static_cast<int>(size.height);
+    copied = AlphaBlend(target, 0, 0, width, height, dc, 0, 0, width, height,
+                        BLENDFUNCTION{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA});
+    SelectObject(dc, old);
+  }
+  if (bitmap)
+    DeleteObject(bitmap);
+  if (dc)
+    DeleteDC(dc);
+  pixels->Unmap();
+  return copied;
+}
+
+bool WeaselPanel::DoPaint(HDC printDC) {
   if (IsLoaderLockHeld() || !m_pD2D || !m_layout)
-    return;
+    return false;
   if (!m_pD2D->IsReady()) {
     m_pD2D->InitDirect2D();
     if (!m_pD2D->IsReady())
-      return;
+      return false;
   }
   auto hr = m_pD2D->direct3dDevice
                 ? m_pD2D->direct3dDevice->GetDeviceRemovedReason()
@@ -471,7 +609,7 @@ void WeaselPanel::DoPaint() {
     DEBUG << HRESULTToString(hr);
     m_pD2D->InitDirect2D();
     if (!m_pD2D->IsReady())
-      return;
+      return false;
   }
   m_pD2D->dc->BeginDraw();
   m_pD2D->dc->Clear(D2D1::ColorF({0.0f, 0.0f, 0.0f, 0.0f}));
@@ -533,7 +671,10 @@ void WeaselPanel::DoPaint() {
     DEBUG << "EndDraw failed: " << HRESULTToString(hrEnd);
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
-    return;
+    return false;
+  }
+  if (printDC) {
+    return PrintFrame(*m_pD2D, printDC);
   }
   // Make the swap chain available to the composition engine
   HRESULT hrPresent = m_pD2D->swapChain->Present(1, 0);  // sync
@@ -547,6 +688,7 @@ void WeaselPanel::DoPaint() {
     DeviceResources::Get().Reset();
     m_pD2D->InitDirect2D();
   }
+  return SUCCEEDED(hrPresent);
 }
 
 bool WeaselPanel::_DrawPreedit(const Text& text, bool isPreedit) {
@@ -812,6 +954,8 @@ void WeaselPanel::_TextOut(CRect& rc,
     pTextLayout->SetReadingDirection(DWRITE_READING_DIRECTION_TOP_TO_BOTTOM);
     pTextLayout->SetFlowDirection(flow);
   } else {
+    if (!m_preview_mode && m_style.layout_type == UIStyle::LAYOUT_HORIZONTAL)
+      pTextLayout->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
     pTextLayout->SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
     pTextLayout->SetFlowDirection(DWRITE_FLOW_DIRECTION_TOP_TO_BOTTOM);
   }
@@ -864,26 +1008,32 @@ void WeaselPanel::_HighlightRect(const RECT& rect,
 }
 
 void WeaselPanel::_Reposition(bool adj) {
+  ThreadDpiAwarenessScope dpi;
   if (!m_layout || !m_hWnd || !m_pD2D || IsLoaderLockHeld())
     return;
-  RECT rcWorkArea;
-  memset(&rcWorkArea, 0, sizeof(rcWorkArea));
-  HMONITOR hMonitor = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST);
-  if (hMonitor) {
-    MONITORINFO info;
-    info.cbSize = sizeof(MONITORINFO);
-    if (GetMonitorInfo(hMonitor, &info)) {
-      rcWorkArea = info.rcWork;
-    }
-    if (hMonitor != m_hMonitor) {
-      m_hMonitor = hMonitor;
-      m_redraw_by_monitor_change = true;
-    }
+  HMONITOR monitor = MonitorFromRect(&m_inputPos, MONITOR_DEFAULTTONEAREST);
+  RECT rcWorkArea = PlacementBounds(monitor);
+  if (IsRectEmpty(&rcWorkArea))
+    return;
+  if (monitor != m_hMonitor || !EqualRect(&rcWorkArea, &m_placementBounds)) {
+    m_hMonitor = monitor;
+    m_sticky = false;
+    m_redraw_by_monitor_change = true;
   }
   CRect rcWindow;
   GetWindowRect(m_hWnd, &rcWindow);
   int width = rcWindow.Width();
   int height = rcWindow.Height();
+  // If neither side of the caret in this client can fit the window,
+  // preserve the horizontal split but allow vertical use of the work area.
+  if ((std::max)(rcWorkArea.bottom - m_inputPos.bottom,
+                 m_inputPos.top - rcWorkArea.top) < height) {
+    MONITORINFO info{sizeof(info)};
+    if (GetMonitorInfo(monitor, &info)) {
+      rcWorkArea.top = info.rcWork.top;
+      rcWorkArea.bottom = info.rcWork.bottom;
+    }
+  }
   rcWorkArea.right -= width;
   rcWorkArea.bottom -= height;
   int x = m_inputPos.left;
@@ -926,11 +1076,9 @@ void WeaselPanel::_Reposition(bool adj) {
                ? m_layout->offsetY
                : (m_layout->offsetY / 2);
   }
-  if (y < rcWorkArea.top)
-    y = rcWorkArea.top;
-  m_inputPos.bottom = y;
-  SetWindowPos(m_hWnd, HWND_TOPMOST, x, y, 0, 0,
-               SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+  y = (std::max<LONG>)(rcWorkArea.top, (std::min<LONG>)(y, rcWorkArea.bottom));
+  SetWindowPos(m_hWnd, nullptr, x, y, 0, 0,
+               SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOZORDER);
 }
 
 static HBITMAP CopyDCToBitmap(HDC hDC, LPRECT lpRect) {
@@ -1078,11 +1226,10 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
   }
   if (hide_candidates || m_candidateCount <= 0)
     return 0;
-  const int highlighted = (m_ctx.cinfo.highlighted >= 0 &&
-                           m_ctx.cinfo.highlighted < m_candidateCount)
-                              ? m_ctx.cinfo.highlighted
-                              : -1;
-  if (highlighted < 0)
+  const int pressed = std::exchange(m_pressedCandidate, -1);
+  if (pressed < 0 || pressed >= m_candidateCount ||
+      static_cast<size_t>(pressed) >= m_sourceContext.cinfo.candies.size() ||
+      m_pressedText != m_sourceContext.cinfo.candies[pressed].str)
     return 0;
   CPoint point(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
 
@@ -1090,12 +1237,12 @@ LRESULT WeaselPanel::OnLeftClickUp(UINT uMsg, WPARAM wParam, LPARAM lParam) {
   m_bar_scale = 1.0;
   m_clickTimer = 0;
 
-  auto rect = _GetInflatedCandRect(highlighted);
+  auto rect = _GetInflatedCandRect(pressed);
   if (rect.PtInRect(point)) {
-    size_t i = (size_t)highlighted;
+    size_t i = static_cast<size_t>(pressed);
     if (m_uiCallback) {
       m_uiCallback(&i, nullptr, nullptr, nullptr);
-      if (!m_status.composing)
+      if (!m_ownedPopup && !m_status.composing)
         DestroyWindow();
     }
   } else {
@@ -1113,6 +1260,7 @@ LRESULT WeaselPanel::OnLeftClickDown(UINT uMsg, WPARAM wParam, LPARAM lParam) {
     SetCapture(m_hWnd);
     return 0;
   }
+  m_pressedCandidate = -1;
   if (hide_candidates || m_candidateCount <= 0)
     return 0;
   const int highlighted = (m_ctx.cinfo.highlighted >= 0 &&
@@ -1185,14 +1333,19 @@ LRESULT WeaselPanel::OnLeftClickDown(UINT uMsg, WPARAM wParam, LPARAM lParam) {
       }
     }
     // select by click relative actions
-    for (size_t i = 0; i < m_candidateCount && i < MAX_CANDIDATES_COUNT; ++i) {
+    for (int i = 0; i < m_candidateCount; ++i) {
       auto rect = _GetInflatedCandRect(i);
       if (rect.PtInRect(point)) {
+        m_pressedText = m_sourceContext.cinfo.candies[i].str;
+        m_pressedPage = m_ctx.cinfo.currentPage;
+        m_pressedCandidate = i;
         m_bar_scale = 0.8f;
         //  modify highlighted
         if (i != m_ctx.cinfo.highlighted) {
-          if (m_uiCallback)
-            m_uiCallback(NULL, &i, NULL, NULL);
+          if (m_uiCallback) {
+            size_t index = static_cast<size_t>(i);
+            m_uiCallback(nullptr, &index, nullptr, nullptr);
+          }
         } else {
           RedrawWindow();
         }
@@ -1229,6 +1382,11 @@ LRESULT WeaselPanel::MsgHandler(HWND hwnd,
       m_refreshPending = false;
       Refresh();
       return 0;
+    case WM_PRINT:
+    case WM_PRINTCLIENT:
+      if (!m_ownedPopup)
+        break;
+      return DoPaint(reinterpret_cast<HDC>(wParam));
     case WM_PAINT:
       DoPaint();
       break;

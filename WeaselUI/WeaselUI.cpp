@@ -47,9 +47,12 @@ UI::~UI() {
 BOOL UI::IsShown() const {
   return pimpl_ && pimpl_->IsShown();
 }
-void UI::UpdateInputPosition(RECT const& rc) {
+void UI::UpdateInputPosition(RECT const& rc, HWND view) {
+  input_position_ = rc;
+  input_view_ = view;
+  has_input_position_ = true;
   if (pimpl_ && pimpl_->panel.IsWindow()) {
-    pimpl_->panel.MoveTo(rc);
+    pimpl_->panel.MoveTo(rc, view);
   }
 }
 void UI::Update(const Context& ctx, const Status& status) {
@@ -57,15 +60,6 @@ void UI::Update(const Context& ctx, const Status& status) {
     return;
   ctx_ = ctx;
   status_ = status;
-  if (style_.candidate_abbreviate_length > 0) {
-    for (auto& c : ctx_.cinfo.candies) {
-      if (c.str.length() > (size_t)style_.candidate_abbreviate_length) {
-        c.str =
-            c.str.substr(0, (size_t)style_.candidate_abbreviate_length - 1) +
-            L"..." + c.str.substr(c.str.length() - 1);
-      }
-    }
-  }
   Refresh();
 }
 void UI::Refresh() {
@@ -93,6 +87,7 @@ void UI::Hide() {
   }
 }
 void UI::Destroy(bool full) {
+  has_input_position_ = false;
   if (pimpl_) {
     if (pimpl_->panel.IsWindow())
       pimpl_->panel.DestroyWindow();
@@ -104,15 +99,22 @@ void UI::Destroy(bool full) {
   }
 }
 bool UI::Create(HWND parent, bool preview_mode) {
-  if (pimpl_) {
-    pimpl_->panel.SetPreviewMode(preview_mode);
-    pimpl_->panel.Create(parent, preview_mode);
-    return true;
-  }
-  pimpl_ = std::make_unique<UIImpl>(*this);
+  return CreatePanel(parent, preview_mode, false);
+}
+
+bool UI::CreateOwned(HWND owner) {
+  return CreatePanel(owner, false, true);
+}
+
+bool UI::CreatePanel(HWND parent, bool preview_mode, bool owned_popup) {
   if (!pimpl_)
+    pimpl_ = std::make_unique<UIImpl>(*this);
+  pimpl_->panel.SetPreviewMode(preview_mode);
+  if (!pimpl_->panel.Create(parent, preview_mode, owned_popup))
     return false;
-  return pimpl_->panel.Create(parent, preview_mode);
+  if (has_input_position_)
+    pimpl_->panel.MoveTo(input_position_, input_view_);
+  return true;
 }
 bool UI::GetIsReposition() {
   return pimpl_ && pimpl_->panel.GetIsReposition();
