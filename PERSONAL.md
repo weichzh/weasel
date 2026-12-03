@@ -30,7 +30,15 @@
 
 ## 从源代码构建
 
-使用 PowerShell 7、带 v143 C++ 工具集、ATL 和 Windows SDK 的 Visual Studio 或 Build Tools，以及 NSIS 3。在仓库根目录运行：
+**日常改设置中心**，装好 Xmake 和带 C++ 工具集、ATL、Windows SDK 的 Visual Studio 或 Build Tools，在普通 PowerShell 进入仓库根目录：
+
+```powershell
+xmake build WeaselSettings
+```
+
+在 x64 电脑上默认生成 `build/windows/x64/release/WeaselSettings.exe`。改一个按钮后再运行同一条命令即可。编译不需要准备 Boost、librime DLL 或万象模型，也不会安装或停止输入法。[隔离预览与试打](WeaselSettings/README.md#构建与验收)另行启动。
+
+**要生成完整离线安装包**，继续使用 PowerShell 7、v143 工具集和 NSIS 3：
 
 ```powershell
 .\build-personal.ps1                # 编译 x64 和 x86，生成离线套件

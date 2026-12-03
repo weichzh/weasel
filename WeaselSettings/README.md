@@ -17,20 +17,37 @@
 
 ## 构建与验收
 
-在开发者 PowerShell 中，在仓库根目录构建。Release 产物分别是 `output/WeaselSettings.exe` 和 `output/Win32/WeaselSettings.exe`。
+改设置页面时，在普通 PowerShell 进入仓库根目录。安装 Xmake 和带 C++ 工具集、ATL、Windows SDK 的 Visual Studio 或 Build Tools 后，直接运行：
+
+```powershell
+xmake build WeaselSettings
+```
+
+x64 电脑默认生成 `build/windows/x64/release/WeaselSettings.exe`。要编译 32 位，先运行 `xmake f -a x86`，再运行同一条构建命令；用 `xmake f -a x64` 切回。构建只需要仓库内的代码，包括 [librime 的公共 C API 头文件](https://github.com/rime/librime/blob/1.18.0/src/rime_api.h)，不需要下载引擎或模型。
+
+**只看设置界面**，给新程序传入已经准备好的万象共享目录和一个独立的测试用户目录。例如，已有个人版构建缓存时：
+
+```powershell
+$shared = & .\tools\wanxiang\Prepare.ps1 -Offline
+xmake run WeaselSettings /workspace "$shared" "$PWD\build\my-trial"
+```
+
+**要点「应用」并试打**，还需同架构的个人版部署器和 librime。已有完整个人版构建时，可将它们放在新程序旁，再运行上述预览命令：
+
+```powershell
+Copy-Item .\output\WeaselDeployer.exe, .\output\rime.dll .\build\windows\x64\release
+```
+
+32 位用 `output/Win32` 中的两个文件，放到 `build/windows/x86/release`。隔离模式只向指定的测试用户目录部署；不要指向日用用户目录。
+
+**随安装包构建**时仍使用 MSBuild。开发者 PowerShell 中的对应命令如下，产物分别是 `output/WeaselSettings.exe` 和 `output/Win32/WeaselSettings.exe`：
 
 ```powershell
 msbuild weasel.sln /t:WeaselSettings /p:Configuration=Release /p:Platform=x64
 msbuild weasel.sln /t:WeaselSettings /p:Configuration=Release /p:Platform=Win32
 ```
 
-日用读取同目录的 `data` 和小狼毫用户目录，应用时调用同目录的 `WeaselDeployer.exe /deploy`。隔离验收显式传入共享目录和全新的用户目录，只调用 `/deploy-to`：
-
-```powershell
-$shared = & ./tools/wanxiang/Prepare.ps1 -Offline
-$user = Join-Path $PWD "build/wanxiang/settings-sandbox-$([guid]::NewGuid())"
-& ./output/WeaselSettings.exe /first-run /workspace "$shared" "$user"
-```
+日用安装读取同目录的 `data` 和小狼毫用户目录，应用时调用同目录的 `WeaselDeployer.exe /deploy`。隔离验收使用 `/workspace` 时只调用 `/deploy-to`。
 
 `test/TestWeaselSettings.ps1 -Platform x64` 和 `-Platform Win32` 用同架构的部署器、librime 1.18.0 验证迁移、词表、上下文调频和编译后的外观。`test/TestWeaselSettingsGui.ps1` 驱动设置窗口，验证取消、拒绝迁移及确认迁移后的真实部署，截图在脚本打印的隔离目录中。脚本还会验证筛选后编辑和移除、重开后读取已保存的词条，以及取消后词库原文不变。
 

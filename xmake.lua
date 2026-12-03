@@ -1,8 +1,7 @@
--- 工作区的xmake.lua
 set_project("weasel")
 
--- 定义全局变量
 set_xmakever("2.9.4")
+set_defaultmode("release")
 set_languages("c++17")
 set_runtimes("MT")  -- 设置运行时库为静态链接，避免/MD与/MT冲突
 add_defines("UNICODE", "_UNICODE")
@@ -15,39 +14,22 @@ add_defines(
   "PRODUCT_VERSION=" .. (os.getenv("PRODUCT_VERSION") or "0.0.0.0")
 )
 
-add_includedirs("$(projectdir)/include")
--- 设置Boost库的全局路径
-boost_root = os.getenv("BOOST_ROOT")
-boost_include_path = boost_root
-boost_lib_path = boost_root .. "/stage/lib"
-add_includedirs(boost_include_path)
-add_linkdirs(boost_lib_path)
-add_cxflags("/utf-8 /MP /O2 /Oi /Gm- /EHsc /MT /GS /Gy /fp:precise /Zc:wchar_t /Zc:forScope /Zc:inline /external:W3 /Gd /TP")
-add_ldflags("/TLBID:1 /DYNAMICBASE /NXCOMPAT")
+add_includedirs("$(projectdir)/include", "$(projectdir)/include/wtl")
+add_cxflags("/utf-8")
+add_cxxflags("/EHsc")
 
--- 全局ATL lib路径
-local atl_lib_dir = ''
-dpi_manifest = ''
-for include in string.gmatch(os.getenv("include"), "([^;]+)") do
-  if atl_lib_dir=='' and include:match(".*ATLMFC\\include\\?$") then
-    atl_lib_dir = include:replace("include$", "lib")
-    dpi_manifest = include:replace("ATLMFC\\include$", "Include\\Manifest\\PerMonitorHighDPIAware.manifest")
-  end
-  add_includedirs(include)
+-- IPC still uses the Boost installation supplied to the legacy build.
+local boost_root = os.getenv("BOOST_ROOT")
+if boost_root then
+  add_includedirs(boost_root)
+  add_linkdirs(path.join(boost_root, "stage", "lib"))
 end
 
-add_includedirs("$(projectdir)/include/wtl")
-
+-- Xmake's MSVC toolchain supplies the Windows SDK and ATL include/lib paths.
 if is_arch("x64") then
   add_linkdirs("$(projectdir)/lib64")
-  add_linkdirs(atl_lib_dir .. "/x64")
 elseif is_arch("x86") then
   add_linkdirs("$(projectdir)/lib")
-  add_linkdirs(atl_lib_dir .. "/x86")
-elseif is_arch("arm") then
-  add_linkdirs(atl_lib_dir .. "/arm")
-elseif is_arch("arm64") then
-  add_linkdirs(atl_lib_dir .. "/arm64")
 end
 
 add_links("atls", "shell32", "advapi32", "gdi32", "user32", "uuid", "ole32")
@@ -55,7 +37,7 @@ add_links("atls", "shell32", "advapi32", "gdi32", "user32", "uuid", "ole32")
 includes("WeaselIPC", "WeaselUI", "WeaselTSF")
 
 if is_arch("x64") or is_arch("x86") then
-  includes("RimeWithWeasel", "WeaselIPCServer", "WeaselServer", "WeaselDeployer")
+  includes("RimeWithWeasel", "WeaselIPCServer", "WeaselServer", "WeaselDeployer", "WeaselSettings")
 end
 
 if is_arch("x86") then
@@ -66,9 +48,33 @@ if is_mode("debug") then
   includes("test/TestWeaselIPC")
   includes("test/TestResponseParser")
 else
+  set_optimize("fastest")
   add_cxflags("/GL")
-  add_ldflags("/LTCG /INCREMENTAL:NO", {force = true})
+  add_ldflags("/LTCG", "/INCREMENTAL:NO", {force = true})
 end
+
+-- The personal binaries use the same version and librime SDK as MSBuild.
+rule("personal.release")
+  on_load(function(target)
+    local props = io.readfile(path.join(os.projectdir(), "PersonalRelease.props"))
+    local version = assert(props:match("<PersonalVersion>(%d+%.%d+%.%d+)</PersonalVersion>"),
+                           "Missing PersonalVersion in PersonalRelease.props")
+    local rime = assert(props:match("<LibrimeVersion>([%d.]+)</LibrimeVersion>"),
+                        "Missing LibrimeVersion in PersonalRelease.props")
+    target:add("defines", "WEASEL_PERSONAL", "WEASEL_PERSONAL_VERSION=" .. version,
+               "WEASEL_PERSONAL_FILE_VERSION=" .. version .. ".0",
+               "WEASEL_PERSONAL_FIXED_VERSION=" .. version:gsub("%.", ",") .. ",0")
+
+    -- The legacy build stages its own rime_api.h in include/. Prefer the pinned SDK.
+    local sdk = path.join(os.projectdir(), "third_party", "librime", rime, "include")
+    target:set("includedirs", table.join(sdk, target:get("includedirs")))
+    target:data_set("personal.rime_header", path.join(sdk, "rime_api.h"))
+  end)
+  before_build(function(target)
+    local header = target:data("personal.rime_header")
+    assert(os.isfile(header), "Cannot build %s: missing SDK header %s", target:name(), header)
+  end)
+rule_end()
 
 rule("subcmd")
   on_load(function(target)

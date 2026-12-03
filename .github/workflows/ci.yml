@@ -10,6 +10,15 @@ on:
   workflow_dispatch:
 
 jobs:
+  settings:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: '3.1.2'
+      - run: xmake build WeaselSettings
+
   lint:
     runs-on: ubuntu-22.04
     steps:
