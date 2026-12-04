@@ -29,6 +29,19 @@ target_end()
 target("SettingIndexTest")
   set_kind("binary")
   set_default(false)
+  add_tests("unit", {group = "unit"})
+  on_test(function(target, opt)
+    local work = os.tmpfile()
+    os.mkdir(work)
+    local status, err = os.execv(target:targetfile(), {work}, {try = true})
+    if status ~= 0 then
+      opt.errors = err or ("SettingIndexTest exited with " .. tostring(status))
+      print("Work directory (kept on failure): " .. work)
+      return false
+    end
+    os.rm(work)
+    return true
+  end)
   set_languages("c++20")
   add_defines("NOMINMAX", "WIN32_LEAN_AND_MEAN", "YAML_DECLARE_STATIC")
   add_includedirs("vendor/libyaml/include")

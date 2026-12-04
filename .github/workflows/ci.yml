@@ -23,6 +23,7 @@ jobs:
         with:
           xmake-version: '3.1.2'
       - run: xmake build WeaselSettings
+      - run: xmake test -g unit
 
   release-kit:
     runs-on: windows-2022
@@ -41,9 +42,9 @@ jobs:
         run: xmake dist
       - name: Verify release versions and isolated deployment
         run: |
-          xmake verify --suite=versions
+          xmake f --package_tests=y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          xmake verify --suite=settings
+          xmake test ReleaseTests/versions SettingsTests/integration
 
   lint:
     runs-on: ubuntu-22.04

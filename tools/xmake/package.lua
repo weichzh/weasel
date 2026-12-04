@@ -35,6 +35,7 @@ for _, name in ipairs({"dist", "personal-build"}) do
       local args = {"-NoProfile", "-File", "tools/wanxiang/Prepare.ps1"}
       if option.get("offline") then table.insert(args, "-Offline") end
       if not data then table.insert(args, "-BuildIndex") end
+      print("Preparing Wanxiang resources...")
       local output, diagnostics = os.iorunv("pwsh", args)
       if diagnostics and #diagnostics:trim() > 0 then print(diagnostics:trim()) end
       local shared = output:trim()
@@ -43,12 +44,14 @@ for _, name in ipairs({"dist", "personal-build"}) do
       os.mkdir(archives)
       if not data then
         local version = assert(io.readfile("PersonalRelease.props"):match("<PersonalVersion>([%d.]+)</PersonalVersion>"))
-        os.execv(nsis.program, {"/V2", "/DWEASEL_PERSONAL_DATA=" .. shared,
+        print("Compressing Weasel %s installer (NSIS/LZMA)...", version)
+        os.execv(nsis.program, {"/V3", "/DWEASEL_PERSONAL_DATA=" .. shared,
                  "/DPERSONAL_BIN64=" .. path.join(bin, "x64/release"),
                  "/DPERSONAL_BIN32=" .. path.join(bin, "x86/release"),
                  "/DWEASEL_VERSION=" .. version, "/DPRODUCT_VERSION=" .. version, "output/install.nsi"})
       end
-      os.execv(nsis.program, {"/V2", "/DWEASEL_PERSONAL_DATA=" .. shared, "tools/wanxiang/DataUpdate.nsi"})
+      print("Compressing Wanxiang %s resource update (NSIS/LZMA)...", data_version)
+      os.execv(nsis.program, {"/V3", "/DWEASEL_PERSONAL_DATA=" .. shared, "tools/wanxiang/DataUpdate.nsi"})
       os.cp(path.join(shared, "wanxiang-lts-zh-hans.gram"), archives)
       print("Wanxiang %s: %s", data_version, archives)
     end)

@@ -1,11 +1,12 @@
 [CmdletBinding()]
-param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split, [switch] $DisplayOnly, [switch] $SearchOnly)
+param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [switch] $Trial, [switch] $TrialCapture, [switch] $Split, [switch] $DisplayOnly, [switch] $SearchOnly, [string]$BinDir)
 if ($Split) { $Trial = $true }
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/PersonalTestBuild.ps1"
 $run = (New-Item -ItemType Directory "$testRepo/build/wanxiang/settings-ui-$([Guid]::NewGuid().ToString('N'))").FullName
+Write-Host "Work directory (kept on failure): $run"
 $shared = if (!$DisplayOnly -and !$SearchOnly) { & "$testRepo/tools/wanxiang/Prepare.ps1" -Offline }
-$program = New-TestProgram $run $Platform -Settings
+$program = New-TestProgram $run $Platform -Settings -BinDir $BinDir
 $exe = "$program/WeaselSettings.exe"
 
 Add-Type @"
@@ -176,7 +177,6 @@ function Capture-Trial([string] $Name, [int] $Id) {
     if ([SettingsGuiTest]::SendMessageW($hwnd, 0x8003, [IntPtr]$Id, [IntPtr]::Zero) -ne 1) {
         throw 'Cannot capture trial frame; use an Xmake WeaselSettings build with WEASEL_TRIAL_CAPTURE enabled'
     }
-    [void][SettingsGuiTest]::RedrawWindow($Window, [IntPtr]::Zero, [IntPtr]::Zero, 0x185)
     $bitmap = [Drawing.Bitmap]::new("$run/trial-frame-$Id.bmp")
     try {
         $bitmap.Save("$run/$Name.png", [Drawing.Imaging.ImageFormat]::Png)
@@ -494,11 +494,10 @@ speller:
 }
 
 
-Write-Host "Evidence: $run"
 # Exercise the same generic window as a standard (non-Wanxiang) installation.
 $generic = New-GenericSettingsData $run
 if (!$DisplayOnly) { Test-SettingsSearch }
-if ($SearchOnly) { return }
+if ($SearchOnly) { Remove-TestRun $run -KeepImages; return }
 $p = Open-Settings "$run/display-only" -Daily -Data $generic
 $previousDpi = [SettingsGuiTest]::SetThreadDpiAwarenessContext([IntPtr](-4))
 try {
@@ -557,7 +556,7 @@ try {
     [void][SettingsGuiTest]::SetThreadDpiAwarenessContext($previousDpi)
     if (!$p.HasExited) { $p.Kill() }
 }
-if ($DisplayOnly) { return }
+if ($DisplayOnly) { Remove-TestRun $run -KeepImages; return }
 $p = Open-Settings "$run/cancelled"
 try {
     $hwnd = $p.MainWindowHandle
@@ -864,4 +863,5 @@ try {
 } finally {
     if (!$p.HasExited) { $p.Kill() }
 }
+Remove-TestRun $run -KeepImages
 Write-Host 'Passed: first-run GUI, filtered edit/remove, conflicts, real isolated Apply and reopen, cancellation'

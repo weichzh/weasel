@@ -58,7 +58,7 @@ xmake run WeaselSettings /workspace "$shared" "$PWD\build\my-trial"
 
 日用安装读取同目录的 `data` 和小狼毫用户目录，仅修改外观时调用同目录的 `WeaselDeployer.exe /appearance`：只编译 `weasel.yaml`，通知正在运行的服务刷新候选窗，保留当前输入。若同时修改方案或词表，仍调用 `/deploy`。隔离工作区分别使用 `/appearance-to` 和 `/deploy-to`，不会连接日常服务。
 
-`xmake verify --suite=settings`（32 位加 `--arch=x86`）用同架构的部署器、librime 1.18.0 验证迁移、词表、上下文调频和编译后的外观。`xmake verify --suite=gui` 驱动设置窗口，验证取消、拒绝迁移及确认迁移后的真实部署，截图在脚本打印的隔离目录中。脚本还会验证筛选后编辑和移除、重开后读取已保存的词条，以及取消后词库原文不变。
+`xmake test SettingsTests/integration` 用同架构的部署器和 librime 1.18.0 验证迁移、词表、上下文调频和编译后的外观。桌面用例需先运行 `xmake f --desktop_tests=y`。`xmake test SettingsGuiTests/basic` 驱动设置窗口，验证取消、拒绝迁移、确认后真实部署，以及筛选、编辑和重开后读取词条。测试成功后只保留截图；失败时保留完整现场，路径见测试输出。
 
 部署失败时草稿保留，窗口显示失败原因并提供「重试」。普通用户目录先在暂存目录编译，成功后才替换原来的 `build`；若日用 `build` 使用了目录联接或链接文件，则保留原生就地部署。若新配置已发布、但服务未确认刷新，请恢复服务后重试。从「配置与诊断」可打开部署日志；隔离模式的日志在用户目录的 `logs` 下。
 
@@ -70,6 +70,6 @@ xmake run WeaselSettings /workspace "$shared" "$PWD\build\my-trial"
 
 试打读取已部署的万象方案和编译词表，使用独立的 Rime 会话和小狼毫正式候选窗口。会话不读取或写入日常 UserDB，临时学习不带回日常输入。切页、关闭或开始应用时结束会话并清空上屏结果。试打不会把文字发送到其他程序。
 
-在可交互的 Windows 桌面上运行 `xmake verify --suite=gui --trial`，可在新隔离目录验收小鹤、编辑后的固定短语、第二页选词、改肤和长短语上屏。如需整窗截图，先准备好同架构的部署器和 librime，再运行 `xmake f --trial_capture=y` 和 `xmake build WeaselSettings`，再运行 `xmake verify --suite=gui --trial-capture`。截图保留实际像素尺寸，日志中的 DPI 192 对应 200% 缩放。
+在可交互的 Windows 桌面上运行 `xmake test SettingsGuiTests/trial`，可在新隔离目录验收小鹤、编辑后的固定短语、第二页选词、改肤和长短语上屏。要单独验收左右分栏、显示或搜索，分别选择 `split`、`display` 或 `search`。如需试打截图，运行 `xmake f --desktop_tests=y --trial_capture=y`，再选 `capture` 或 `split-capture`。多个桌面用例一起运行时加 `-j 1`，避免抢焦点。截图保留实际像素尺寸，日志中的 DPI 192 对应 200% 缩放。
 
 YAML 编辑使用静态编入的 [LibYAML 0.2.5](https://github.com/yaml/libyaml/releases/tag/0.2.5) 定位语法节点，保留未修改片段的原文。许可证位于 `vendor/libyaml/License`。

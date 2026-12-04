@@ -11,5 +11,4 @@ target("RimeWithWeasel")
     end)
   end
   add_files("./*.cpp")
-  add_rules("use_weaselconstants")
 

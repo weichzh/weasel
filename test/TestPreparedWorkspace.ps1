@@ -1,10 +1,11 @@
-param([ValidateSet('Win32', 'x86', 'x64')][string]$Platform = 'x64')
+param([ValidateSet('Win32', 'x86', 'x64')][string]$Platform = 'x64', [string]$BinDir)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/PersonalTestBuild.ps1"
 $run = (New-Item -ItemType Directory "$testRepo/build/staged-$([guid]::NewGuid())").FullName
+Write-Host "Work directory (kept on failure): $run"
 $shared = New-GenericSettingsData $run
 $user = (New-Item -ItemType Directory "$run/user").FullName
-$exe = Get-TestBinary $Platform 'WeaselDeployer.exe'
+$exe = Get-TestBinary $Platform 'WeaselDeployer.exe' $BinDir
 function Deploy { & $exe /deploy-to $shared $user; return $LASTEXITCODE }
 function Patch([string]$schema, [int]$size) {
     "patch:`n  schema_list: [{schema: $schema}]`n  menu/page_size: $size" |
@@ -65,5 +66,7 @@ foreach ($nested in @($false, $true)) {
     & $exe /deploy-to $shared $profile.FullName
     if ($LASTEXITCODE -ne 2 -or (Get-Item $link).LinkType -ne 'Junction' -or
         (Get-ChildItem -Force $outside.FullName)) { throw 'detached junction protection failed' }
+    [IO.Directory]::Delete((Get-Item -LiteralPath $link).FullName)
 }
-"Passed detached preparation, failed activation rollback and retry: $run"
+Remove-TestRun $run
+"Passed detached preparation, failed activation rollback and retry."

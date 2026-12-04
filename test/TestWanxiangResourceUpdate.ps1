@@ -1,13 +1,13 @@
 [CmdletBinding()]
-param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64')
+param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64', [string]$BinDir)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/PersonalTestBuild.ps1"
 $root = $testRepo
 $shared = & "$root/tools/wanxiang/Prepare.ps1" -Offline
 $run = (New-Item -ItemType Directory "$root/build/wanxiang/update-$([guid]::NewGuid().ToString('N'))").FullName
-$app = New-TestProgram $run $Platform
+Write-Host "Work directory (kept on failure): $run"
+$app = New-TestProgram $run $Platform -BinDir $BinDir
 $exe = "$run/update.exe"
-Write-Host "Evidence: $run"
 & makensis.exe /V2 "/DWEASEL_PERSONAL_DATA=$shared" "/DTEST_APP_ROOT=$app" "/DUPDATE_OUT=$exe" "$root/tools/wanxiang/DataUpdate.nsi"
 if ($LASTEXITCODE) { throw 'Data update test build failed.' }
 Copy-Item -Recurse -LiteralPath $shared -Destination "$app/data"
@@ -52,4 +52,5 @@ if ((Get-Content "$app/data/custom-note.txt") -ne $previous -or
     (Get-Content "$run/user/weasel.custom.yaml") -notmatch 'retain on rollback') { throw 'Rollback failed.' }
 & "$app/WeaselDeployer.exe" /deploy-to "$app/data" "$run/user"
 if ($LASTEXITCODE) { throw 'Restored data cannot redeploy the existing user.' }
+Remove-TestRun $run
 Write-Host 'Passed: missing model, resource update using the installed model, restore and repeated detached deployment.'

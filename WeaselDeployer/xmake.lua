@@ -6,7 +6,7 @@ target("WeaselDeployer")
     add_rules("personal.deps", {rime = true})
   end
   add_files("./*.cpp")
-  add_rules("add_rcfiles", "use_weaselconstants", "subcmd")
+  add_rules("add_rcfiles", "subcmd")
   add_links("imm32", "kernel32", "d2d1", "dwrite", "Shcore")
   if has_config("upstream") then
     add_links("rime")

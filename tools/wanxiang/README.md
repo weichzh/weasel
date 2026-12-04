@@ -49,9 +49,13 @@ patch:
 
 ## 隔离验证
 
+安装 NSIS 3 和 C++ 工具链后，首次用 `xmake deps --offline` 准备 SDK。若尚未生成预编译索引缓存，在仓库根目录运行 `pwsh -NoProfile -File tools/wanxiang/Prepare.ps1 -Offline -BuildIndex`。准备完成后，用当前 Xmake 架构运行：
+
 ```powershell
-& .\tools\wanxiang\Prepare.ps1
-xmake verify --suite=wanxiang
+xmake test WanxiangProbe/integration
+xmake test WanxiangResourceTests/update
 ```
 
-需要本地 NSIS、C++ 工具链和已准备的 librime SDK；用 `xmake deps` 准备依赖。测试在一个无补丁的用户目录检查上游 `/flypy` 生成文件，并重新部署验证小鹤键位和 Base 的 6 候选满页；另用独立用户目录测试自定义 4 候选满页、短语和学习库。用户目录、部署产物和日志都留在打印出的 `build/wanxiang/verify-*`，不启动安装版程序或输入法服务。
+Xmake 会构建测试程序并汇总结果。第一项检查 `/flypy` 生成文件、小鹤键位、Base 的 6 候选满页、自定义 4 候选满页、短语、学习库及预编译索引；第二项检查资源更新、回滚及重新部署。两项均使用隔离目录，不启动已安装的小狼毫或输入法服务。成功后删除本次临时目录，失败时保留打印出的工作目录供排查。
+
+原有的 `xmake verify --suite=wanxiang` 仍可用；它默认测试 x64，也可传 `--arch=x86`，并会在缺少索引缓存时尝试生成。

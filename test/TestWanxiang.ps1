@@ -1,13 +1,23 @@
 [CmdletBinding()]
-param([ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64')
+param(
+    [ValidateSet('x64','Win32','x86')] [string] $Platform = 'x64',
+    [string] $Probe
+)
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/PersonalTestBuild.ps1"
 $repo = $testRepo
-$probe = Build-TestProbe $Platform 'WanxiangProbe'
+if ($Probe) {
+    $probe = Get-TestFile $Probe
+    $prepare = @{ RequireCachedIndex = $true }
+} else {
+    $probe = Build-TestProbe $Platform 'WanxiangProbe'
+    $prepare = @{ BuildIndex = $true }
+}
 $rime = Get-TestRime $Platform
-$shared = & "$repo/tools/wanxiang/Prepare.ps1" -Offline -BuildIndex
+$shared = & "$repo/tools/wanxiang/Prepare.ps1" -Offline @prepare
 $run = (New-Item -ItemType Directory "$repo/build/wanxiang/verify-$([guid]::NewGuid().ToString('N'))").FullName
+Write-Host "Work directory (kept on failure): $run"
 $user = "$run/user"
 $installed = "$run\install"
 $staging = "$user/build" # Upstream Lua also reads this path directly.
@@ -15,7 +25,6 @@ $patch = "$run/patch"
 $emptyUser = "$run/empty-user"
 New-Item -ItemType Directory $patch, $staging, "$run/first", "$run/redeploy",
     "$emptyUser/build", "$run/switch", "$run/layout" | Out-Null
-Write-Host "Evidence: $run"
 
 @'
 patch:
@@ -125,4 +134,6 @@ foreach ($file in Get-ChildItem $patch -File) {
     }
 }
 & "$PSScriptRoot/TestWanxiangPrebuilt.ps1" -Shared "$installed/data" -Run $run -Probe $probe -Dll $rime
+
+Remove-TestRun $run
 Write-Host 'Passed: offline NSIS data install, isolated engine deployment and redeployment.'

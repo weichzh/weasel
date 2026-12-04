@@ -13,7 +13,8 @@ function Get-TestFile([string]$Path) {
     return (Get-Item -LiteralPath $Path).FullName
 }
 
-function Get-TestBinary([string]$Platform, [string]$Name) {
+function Get-TestBinary([string]$Platform, [string]$Name, [string]$BinDir) {
+    if ($BinDir) { return Get-TestFile (Join-Path $BinDir $Name) }
     $arch = Get-TestArch $Platform
     return Get-TestFile "$testRepo/build/windows/$arch/release/$Name"
 }
@@ -41,15 +42,44 @@ function Get-TestRime([string]$Platform) {
     return Get-TestFile "$testRepo/build/sdk/$($release.LibrimeVersion)/$arch/dist/lib/rime.dll"
 }
 
-function New-TestProgram([string]$Run, [string]$Platform, [switch]$Settings) {
-    $deployer = Get-TestBinary $Platform 'WeaselDeployer.exe'
-    $rime = Get-TestBinary $Platform 'rime.dll'
+function New-TestProgram([string]$Run, [string]$Platform, [switch]$Settings, [string]$BinDir) {
+    $deployer = Get-TestBinary $Platform 'WeaselDeployer.exe' $BinDir
+    $rime = Get-TestBinary $Platform 'rime.dll' $BinDir
     $inputs = @($deployer, $rime)
-    if ($Settings) { $inputs += Get-TestBinary $Platform 'WeaselSettings.exe' }
+    if ($Settings) { $inputs += Get-TestBinary $Platform 'WeaselSettings.exe' $BinDir }
     # The app and deployer load rime.dll from their own directory.
     $program = (New-Item -ItemType Directory "$Run/program").FullName
     Copy-Item -LiteralPath $inputs -Destination $program
     return $program
+}
+
+function Remove-TestRun([string]$Run, [switch]$KeepImages) {
+    $root = (Get-Item -LiteralPath $testRepo).FullName
+    $directory = Get-Item -LiteralPath $Run -Force
+    $relative = [IO.Path]::GetRelativePath($root, $directory.FullName)
+    if ($relative -notmatch '^build[\\/](?:wanxiang[\\/](?:verify|settings-test|settings-ui|update)-[a-f0-9]{32}|staged-[a-f0-9-]{36})$') {
+        throw "Refusing to remove a directory outside the test area: $Run"
+    }
+    for ($parent = $directory; $parent.FullName -ne $root; $parent = $parent.Parent) {
+        if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to remove a test directory through a link: $($parent.FullName)"
+        }
+    }
+    $link = Get-ChildItem -LiteralPath $Run -Directory -Recurse -Force |
+        Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } | Select-Object -First 1
+    if ($link) { throw "Refusing to remove a linked directory: $($link.FullName)" }
+
+    $children = @(Get-ChildItem -LiteralPath $Run -Force)
+    if ($KeepImages -and ($children | Where-Object { !$_.PSIsContainer -and $_.Extension -eq '.png' })) {
+        foreach ($child in $children) {
+            if ($child.PSIsContainer -or $child.Extension -ne '.png') {
+                Remove-Item -LiteralPath $child.FullName -Recurse -Force
+            }
+        }
+        Write-Host "Screenshots: $Run"
+    } else {
+        Remove-Item -LiteralPath $Run -Recurse -Force
+    }
 }
 
 # Tiny standalone Rime schemes for deployment tests. Do not depend on an

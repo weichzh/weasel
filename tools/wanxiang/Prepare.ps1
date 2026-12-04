@@ -2,7 +2,8 @@
 param(
     [switch]$Offline,
     [switch]$ModelOnly,
-    [switch]$BuildIndex
+    [switch]$BuildIndex,
+    [switch]$RequireCachedIndex
 )
 
 $ErrorActionPreference = 'Stop'
@@ -112,6 +113,9 @@ function Test-IndexInventory {
 }
 
 function Prepare-Wanxiang {
+    if ($RequireCachedIndex -and !(Test-Path -LiteralPath $archive -PathType Leaf)) {
+        throw "Missing index cache: $archive. Run tools/wanxiang/Prepare.ps1 -Offline -BuildIndex before xmake test."
+    }
     $indexed = $BuildIndex -or (Test-Path -LiteralPath $archive -PathType Leaf)
     $mode = if ($indexed) { 'indexed' } else { 'source-only' }
     $layout = "; Wanxiang shared layout 7 $mode"

@@ -137,33 +137,6 @@ rule("subwin")
 rule("add_rcfiles")
   on_load(function(target)
     target:add("files", path.join(target:scriptdir(), "*.rc"),
-      {defines = {"VERSION_MAJOR=" .. (os.getenv("VERSION_MAJOR") or "0"),
-      "VERSION_MINOR=" .. (os.getenv("VERSION_MINOR") or "0"),
-      "VERSION_PATCH=" .. (os.getenv("VERSION_PATCH") or "0"),
-      "FILE_VERSION=" .. (os.getenv("FILE_VERSION") or "\"0.0.0.0\""),
-      "PRODUCT_VERSION=" .. (os.getenv("PRODUCT_VERSION") or "\"0.0.0.0\"")
-    }})
+      {defines = {"FILE_VERSION=" .. (os.getenv("FILE_VERSION") or "\"0.0.0.0\"")}})
   end)
-rule("use_weaselconstants")
-  on_load(function(target)
-    function check_include_weasel_constants_in_dir(dir)
-      local files = os.files(path.join(dir, "**.h"))
-      table.join2(files, os.files(path.join(dir, "**.cpp")))
-      for _, file in ipairs(files) do
-        local content = io.readfile(file)
-        if content:find('#include%s+"WeaselConstants%.h"') or content:find('#include%s+<WeaselConstants%.h>') then
-          return true
-        end
-      end
-      return false
-    end
-    if check_include_weasel_constants_in_dir(target:scriptdir()) then
-      target:add("rcflags", {
-        "/dVERSION_MAJOR=" .. (os.getenv("VERSION_MAJOR") or "0"),
-        "/dVERSION_MINOR=" .. (os.getenv("VERSION_MINOR") or "0"),
-        "/dVERSION_PATCH=" .. (os.getenv("VERSION_PATCH") or "0"),
-        "/dFILE_VERSION=" .. (os.getenv("FILE_VERSION") or "\"0.0.0.0\""),
-        "/dPRODUCT_VERSION=" .. (os.getenv("PRODUCT_VERSION") or "\"0.0.0.0\"")
-      })
-    end
-  end)
+rule_end()

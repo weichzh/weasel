@@ -4,7 +4,7 @@ target("WeaselSetup")
     add_rules("personal.release")
   end
   add_files("./*.cpp")
-  add_rules("add_rcfiles", "use_weaselconstants", "subwin")
+  add_rules("add_rcfiles", "subwin")
   add_links("imm32", "kernel32")
 
   set_policy("windows.manifest.uac", "invoker")

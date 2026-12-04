@@ -37,7 +37,8 @@
 ```powershell
 xmake                      # 增量编译当前配置的架构，等同于 xmake build
 xmake build WeaselSettings  # 只编译设置中心及其构建依赖
-xmake verify               # 运行测试，默认是 x64 的 settings 套件
+xmake test -g unit         # 运行无需万象资源的单元测试
+xmake test SettingsTests/integration # 验证隔离部署与设置
 xmake dist                 # 编译 x86、x64，制作离线安装套件
 xmake dist --offline       # 用本地依赖和万象资源缓存制作完整套件
 xmake dist --data-only     # 只制作资源更新包，不编译程序；可与 --offline 合用
@@ -49,7 +50,7 @@ xmake dist --data-only     # 只制作资源更新包，不编译程序；可与
 
 Release 程序按架构输出到 `build/windows/x64/release` 或 `build/windows/x86/release`；完整打包的安装包、独立资源更新包和配套模型在 `output/archives`。要在断网电脑首次打完整包，把 `boost_1_84_0.7z`、`rime-1.18.0-Windows-msvc-x86.7z` 和 `rime-1.18.0-Windows-msvc-x64.7z` 放到 `deps/`，把万象 Base 压缩包 `rime-wanxiang-base.zip` 和模型放到 `build/wanxiang/cache/`，再运行 `xmake dist --offline`。
 
-准备好对应产物后，用 `xmake verify --suite=settings` 在隔离目录验证设置应用和部署（测试 x86 时加 `--arch=x86`）；完整打包后，用 `xmake verify --suite=versions` 核对两种架构和两个安装包的版本。
+设置和资源测试使用当前 Xmake 架构；测试 x86 前运行 `xmake f -a x86`。完整打包后，运行 `xmake f --package_tests=y` 和 `xmake test ReleaseTests/versions`，核对两种架构和两个安装包的版本。需要核对其他目录的安装包时，先设置 `WEASEL_TEST_ARCHIVES`。原有的 `xmake verify` 和 `xmake personal-test` 仍可用。
 
 想先试设置而不安装，可在完成构建后启动隔离工作区。「应用」只会部署到指定的测试目录；不要把它指向自己的 Rime 用户目录。
 
