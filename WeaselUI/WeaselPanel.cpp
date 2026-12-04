@@ -249,7 +249,7 @@ void WeaselPanel::MoveTo(RECT rc, HWND view) {
     m_sticky = false;
     m_inputPos = rc;
     m_inputPos.bottom += 6;
-    _Reposition(true);
+    _Reposition();
     if (m_redraw_by_monitor_change)
       Refresh();
     else
@@ -262,13 +262,13 @@ void WeaselPanel::MoveTo(RECT rc, HWND view) {
     ::GetCursorPos(&p);
     RECT irc{p.x - STATUS_ICON_SIZE, p.y - STATUS_ICON_SIZE, p.x, p.y};
     m_inputPos = irc;
-    _Reposition(true);
+    _Reposition();
     RedrawWindow();
   } else {
     m_inputPos = rc;
     m_inputPos.bottom += 6;
     bool m_istorepos_buf = m_istorepos;
-    _Reposition(true);
+    _Reposition();
     if (m_redraw_by_monitor_change) {
       Refresh();
       return;
@@ -1015,7 +1015,7 @@ void WeaselPanel::_HighlightRect(const RECT& rect,
   }
 }
 
-void WeaselPanel::_Reposition(bool adj) {
+void WeaselPanel::_Reposition() {
   ThreadDpiAwarenessScope dpi;
   if (!m_layout || !m_hWnd || !m_pD2D || IsLoaderLockHeld())
     return;
@@ -1051,11 +1051,10 @@ void WeaselPanel::_Reposition(bool adj) {
           COLORTRANSPARENT(m_style.shadow_color))
              ? m_layout->offsetX
              : (m_layout->offsetX / 2);
-    if (adj)
-      y -= (DPI_SCALE(m_style.shadow_offset_y) > 0 ||
-            COLORTRANSPARENT(m_style.shadow_color))
-               ? m_layout->offsetY
-               : (m_layout->offsetY / 2);
+    y -= (DPI_SCALE(m_style.shadow_offset_y) > 0 ||
+          COLORTRANSPARENT(m_style.shadow_color))
+             ? m_layout->offsetY
+             : (m_layout->offsetY / 2);
   }
   if (m_style.layout_type == UIStyle::LAYOUT_VERTICAL_TEXT &&
       !m_style.vertical_text_left_to_right) {
@@ -1063,8 +1062,7 @@ void WeaselPanel::_Reposition(bool adj) {
     if (DPI_SCALE(m_style.shadow_offset_x) < 0)
       x += m_layout->offsetX;
   }
-  if (adj)
-    m_istorepos = false;
+  m_istorepos = false;
   if (x > rcWorkArea.right)
     x = rcWorkArea.right;
   if (x < rcWorkArea.left)

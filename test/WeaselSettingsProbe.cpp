@@ -240,6 +240,32 @@ void ScopedOverrides(Workspace w) {
 
 int wmain(int argc, wchar_t** argv) {
   try {
+    if (argc == 2 && std::wstring_view(argv[1]) == L"/placement") {
+      weasel::UI ui;
+      ui.style().font_face = L"Segoe UI";
+      ui.style().font_point = 14;
+      ui.style().shadow_radius = 8;
+      ui.style().shadow_offset_y = 3;
+      ui.status().composing = true;
+      ui.ctx().preedit.str = L"n";
+      RECT work{};
+      Check(SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0), "work area");
+      RECT caret{work.left + 100, work.top + 100, work.left + 101,
+                 work.top + 120};
+      ui.UpdateInputPosition(caret);
+      Check(ui.Create(nullptr), "candidate window");
+      ui.Refresh();
+      ui.UpdateInputPosition(caret);
+      RECT before{}, after{};
+      Check(GetWindowRect(ui.hwnd(), &before) && before.bottom > before.top,
+            "initial candidate bounds");
+      ui.ctx().preedit.str += L"i";
+      ui.Refresh();
+      Check(GetWindowRect(ui.hwnd(), &after) && before.top == after.top,
+            "refresh moved candidate window at unchanged caret");
+      std::cout << "Candidate window stayed at y=" << after.top << "\n";
+      return 0;
+    }
     if (argc == 5 && std::wstring_view(argv[4]) == L"/trial") {
       Workspace w{argv[1], argv[2], argv[3], true};
       Trial trial;
